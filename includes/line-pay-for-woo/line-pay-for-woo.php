@@ -450,7 +450,7 @@ class WC_Gateway_LINEPay_Handler {
 	public function append_script_for_refund_action( $title ) {
 
 		// Registration of consumer refund processing script.
-		wp_register_script( 'wc-gateway-linepay-customer-refund-action', untrailingslashit( plugins_url( '/', __FILE__ ) ) . WC_Gateway_LINEPay_Const::RESOURCE_JS_CUSTOMER_REFUND_ACTION );
+		wp_register_script( 'wc-gateway-linepay-customer-refund-action', untrailingslashit( plugins_url( '/', __FILE__ ) ) . WC_Gateway_LINEPay_Const::RESOURCE_JS_CUSTOMER_REFUND_ACTION, [], WOOMP_VERSION );
 		wp_enqueue_script( 'wc-gateway-linepay-customer-refund-action' );
 
 		// Register language information to be used in script.

@@ -93,7 +93,7 @@ class Subscription {
 	 * @return void
 	 */
 	public function enqueue_script(): void {
-		wp_register_script( 'woomp_payuni_subscription', PAYUNI_PLUGIN_URL . 'assets/admin.js', [ 'jquery' ], '1.0.3', true );
+		wp_register_script( 'woomp_payuni_subscription', PAYUNI_PLUGIN_URL . 'assets/admin.js', [ 'jquery' ], WOOMP_VERSION, true );
 		wp_localize_script(
 			'woomp_payuni_subscription',
 			'woomp_payuni_subscription_params',

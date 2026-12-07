@@ -360,7 +360,7 @@ class WC_Gateway_LINEPay extends WC_Payment_Gateway {
                                                                                                            __FILE__
                                                                                                        )
                                                                                                    ) . WC_Gateway_LINEPay_Const::RESOURCE_JS_LOGO_UPLOADER,
-                                                                                    [], '1.0.0', true
+                                                                                    [], WOOMP_VERSION, true
         );
         wp_enqueue_script( 'logo-uploader' );
         

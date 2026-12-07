@@ -22,7 +22,7 @@ class RY_ECPay_Gateway_Barcode extends RY_ECPay_Gateway_Base {
 		add_action( 'woocommerce_admin_order_data_after_billing_address', [ $this, 'admin_payment_info' ] );
 
 		if ( is_checkout() || is_view_order_page() ) {
-			wp_enqueue_style( 'ry_wt_ecpay_shipping', RY_WT_PLUGIN_URL . 'style/ry_wt.css' );
+			wp_enqueue_style( 'ry_wt_ecpay_shipping', RY_WT_PLUGIN_URL . 'style/ry_wt.css', [], WOOMP_VERSION );
 		}
 
 		parent::__construct();

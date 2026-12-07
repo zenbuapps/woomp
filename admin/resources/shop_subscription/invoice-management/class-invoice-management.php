@@ -123,7 +123,7 @@ final class InoviceManagement {
 	 * Enqueue scripts
 	 */
 	public function enqueue_scripts(): void {
-		\wp_enqueue_script( 'paynow-einvoice', WOOMP_PLUGIN_URL . 'includes/paynow-einvoice/public/js/paynow-einvoice-public.js', [ 'jquery' ], '1.0.0', false );
+		\wp_enqueue_script( 'paynow-einvoice', WOOMP_PLUGIN_URL . 'includes/paynow-einvoice/public/js/paynow-einvoice-public.js', [ 'jquery' ], WOOMP_VERSION, false );
 	}
 
 	/**

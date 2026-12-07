@@ -267,7 +267,7 @@ class Checkout {
 	public function enqueue_scripts() {
 		if ( is_checkout() ) {
 
-			wp_register_script( 'woomp_ezpay_invoice', EZPAYINVOICE_PLUGIN_URL . 'assets/js/checkout.js', [ 'jquery' ], '1.0.10', true );
+			wp_register_script( 'woomp_ezpay_invoice', EZPAYINVOICE_PLUGIN_URL . 'assets/js/checkout.js', [ 'jquery' ], WOOMP_VERSION, true );
 			wp_localize_script(
 				'woomp_ezpay_invoice',
 				'woomp_ezpay_invoice_params',

@@ -146,8 +146,8 @@ final class RY_Shipping {
 		// HPOS 相容：同時支援傳統和 HPOS screen ID
 		$allowed_screens = array_merge( [ 'shop_order', 'edit-shop_order' ], Woomp_HPOS_Helper::get_order_screen_ids() );
 		if ( in_array( $screen_id, array_unique( $allowed_screens ), true ) ) {
-			wp_enqueue_style( 'ry-shipping-admin-style', RY_WT_PLUGIN_URL . 'style/admin/ry_shipping.css', [], RY_WT_VERSION );
-			wp_enqueue_script( 'ry-shipping-admin', RY_WT_PLUGIN_URL . 'style/js/admin/ry_shipping.js', [ 'jquery' ], RY_WT_VERSION );
+			wp_enqueue_style( 'ry-shipping-admin-style', RY_WT_PLUGIN_URL . 'style/admin/ry_shipping.css', [], WOOMP_VERSION );
+			wp_enqueue_script( 'ry-shipping-admin', RY_WT_PLUGIN_URL . 'style/js/admin/ry_shipping.js', [ 'jquery' ], WOOMP_VERSION );
 		}
 	}
 
