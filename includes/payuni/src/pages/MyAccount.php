@@ -54,7 +54,7 @@ class MyAccount {
 
 	public function enqueue_my_account_script() {
 		if ( is_account_page() ) {
-			wp_register_script( 'payuni_my_account_script', WOOMP_PLUGIN_URL . 'includes/payuni/assets/my-account.js', [ 'jquery' ], '1.1.8', true );
+			wp_register_script( 'payuni_my_account_script', WOOMP_PLUGIN_URL . 'includes/payuni/assets/my-account.js', [ 'jquery' ], WOOMP_VERSION, true );
 			wp_localize_script(
 				'payuni_my_account_script',
 				'payuni_my_account_script_params',

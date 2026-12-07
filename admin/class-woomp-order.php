@@ -593,7 +593,7 @@ if ( ! class_exists( 'WooMP_Order' ) ) {
 							];
 						}
 
-						wp_register_script( 'wmp-admin-shipping', WOOMP_PLUGIN_URL . 'admin/js/choose-cvs.js', [ 'jquery' ], null, false );
+						wp_register_script( 'wmp-admin-shipping', WOOMP_PLUGIN_URL . 'admin/js/choose-cvs.js', [ 'jquery' ], WOOMP_VERSION, false );
 
 						wp_localize_script(
 							'wmp-admin-shipping',

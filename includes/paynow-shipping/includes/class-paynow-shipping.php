@@ -535,11 +535,11 @@ class PayNow_Shipping {
 			'ajax_url'           => self::$api_url . '/Member/Order/Choselogistics',
 		];
 
-		wp_register_script( 'paynow-shipping', PAYNOW_SHIPPING_PLUGIN_URL . 'assets/js/paynow-shipping-public.js', [ 'jquery' ], '1.0.12', true );
+		wp_register_script( 'paynow-shipping', PAYNOW_SHIPPING_PLUGIN_URL . 'assets/js/paynow-shipping-public.js', [ 'jquery' ], WOOMP_VERSION, true );
 		wp_localize_script( 'paynow-shipping', 'paynow_shipping_object', $cvs_data );
 		wp_enqueue_script( 'paynow-shipping' );
 
-		wp_enqueue_style( 'paynow-shipping', PAYNOW_SHIPPING_PLUGIN_URL . 'assets/css/paynow-shipping-public.css', [], '1.0.0', 'all' );
+		wp_enqueue_style( 'paynow-shipping', PAYNOW_SHIPPING_PLUGIN_URL . 'assets/css/paynow-shipping-public.css', [], WOOMP_VERSION, 'all' );
 	}
 
 	/**
@@ -551,9 +551,9 @@ class PayNow_Shipping {
 
 		wp_enqueue_script( 'jquery-ui-dialog' );
 
-		wp_enqueue_style( 'paynow-shipping-admin', PAYNOW_SHIPPING_PLUGIN_URL . 'assets/css/paynow-shipping-admin.css', [], '1.0.0', 'all' );
+		wp_enqueue_style( 'paynow-shipping-admin', PAYNOW_SHIPPING_PLUGIN_URL . 'assets/css/paynow-shipping-admin.css', [], WOOMP_VERSION, 'all' );
 
-		wp_enqueue_script( 'paynow-shipping-admin', PAYNOW_SHIPPING_PLUGIN_URL . 'assets/js/paynow-shipping-admin.js', [ 'jquery' ], '1.0.0', false );
+		wp_enqueue_script( 'paynow-shipping-admin', PAYNOW_SHIPPING_PLUGIN_URL . 'assets/js/paynow-shipping-admin.js', [ 'jquery' ], WOOMP_VERSION, false );
 		wp_localize_script(
 			'paynow-shipping-admin',
 			'paynow_shipping',
@@ -569,7 +569,7 @@ class PayNow_Shipping {
 			]
 		);
 
-		wp_enqueue_script( 'paynow-pro-admin', PAYNOW_SHIPPING_PLUGIN_URL . 'assets/js/paynow-pro-admin.js', [ 'jquery' ], '1.0.0', false );
+		wp_enqueue_script( 'paynow-pro-admin', PAYNOW_SHIPPING_PLUGIN_URL . 'assets/js/paynow-pro-admin.js', [ 'jquery' ], WOOMP_VERSION, false );
 		wp_localize_script(
 			'paynow-pro-admin',
 			'paynow_shipping_object',

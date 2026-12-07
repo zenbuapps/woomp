@@ -193,9 +193,9 @@ class WOOMP_PayNow_Shipping {
 	 */
 	public static function paynow_pro_enqueue_admin_script() {
 
-		wp_enqueue_style( 'paynow-pro-admin', PAYNOW_PRO_PLUGIN_URL . 'assets/css/paynow-pro-admin.css', [], '1.0.0', 'all' );
+		wp_enqueue_style( 'paynow-pro-admin', PAYNOW_PRO_PLUGIN_URL . 'assets/css/paynow-pro-admin.css', [], WOOMP_VERSION, 'all' );
 
-		wp_enqueue_script( 'paynow-pro-admin', PAYNOW_PRO_PLUGIN_URL . 'assets/js/paynow-pro-admin.js', [ 'jquery' ], '1.0.0', false );
+		wp_enqueue_script( 'paynow-pro-admin', PAYNOW_PRO_PLUGIN_URL . 'assets/js/paynow-pro-admin.js', [ 'jquery' ], WOOMP_VERSION, false );
 		wp_localize_script(
 			'paynow-pro-admin',
 			'paynow_pro',

@@ -168,7 +168,7 @@ class PayNow_Shipping_Order_Admin {
 						'ajax_url'           => PayNow_Shipping::$api_url . '/Member/Order/Choselogistics',
 					];
 
-					wp_register_script( 'wmp-admin-paynow-shipping', PAYNOW_SHIPPING_PLUGIN_URL . 'assets/js/paynow-pro-admin-choose-cvs.js', [ 'jquery' ], null, false );
+					wp_register_script( 'wmp-admin-paynow-shipping', PAYNOW_SHIPPING_PLUGIN_URL . 'assets/js/paynow-pro-admin-choose-cvs.js', [ 'jquery' ], WOOMP_VERSION, false );
 
 					wp_localize_script(
 						'wmp-admin-paynow-shipping',

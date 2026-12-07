@@ -239,24 +239,73 @@
 	});
 
 	// 訂單列表頁更新非綠界物流訂單號
+	// 記住上次成功儲存的值，失敗時還原
+	$('.shippingNoWrap input[name="shippingNo"]').each(function () {
+		$(this).data("savedValue", $(this).val());
+	});
+
 	$('.shippingNoWrap input[name="shippingNo"]').on("change", function () {
-		$(this).parent().find(".shipping-no-loading").show();
+		var $input = $(this);
+		var $wrap = $input.closest(".shippingNoWrap");
+		var $loading = $wrap.find(".shipping-no-loading");
+		var savedValue = $input.data("savedValue");
+		var newValue = $input.val();
+
+		$wrap.find(".shipping-no-error").remove();
+		$input.removeClass("shipping-no-unsaved");
+		$loading.show();
+
 		var data = {
 			action: "update_shipping_number",
-			shippingNo: $(this).val(),
-			orderId: $(this).next().val(),
+			shippingNo: newValue,
+			orderId: $wrap.find("input.orderId").val(),
 			nonce: window.woompAdmin ? window.woompAdmin.shippingNoNonce : "",
 		};
+
+		var saved = false;
+		var errorMessage = "";
 
 		$.ajax({
 			url: ajaxurl,
 			data: data,
 			type: "POST",
 			dataType: "json",
-			success: function (data) {
-				$(".shipping-no-loading").hide();
-			},
-		});
+			timeout: 20000,
+		})
+			.done(function (response) {
+				// 後端成功時回傳 JSON 字串「變更完成」，其餘皆視為失敗
+				if (response === "變更完成" || (response && response.success === true)) {
+					saved = true;
+				} else {
+					errorMessage = typeof response === "string" ? response : "";
+				}
+			})
+			.fail(function (xhr, textStatus) {
+				if (textStatus === "timeout") {
+					errorMessage = "連線逾時";
+				} else if (xhr && typeof xhr.responseJSON === "string") {
+					errorMessage = xhr.responseJSON;
+				} else if (xhr && xhr.status) {
+					errorMessage = "HTTP " + xhr.status;
+				}
+			})
+			.always(function () {
+				$loading.hide();
+				if (saved) {
+					$input.data("savedValue", newValue);
+					return;
+				}
+				// 儲存失敗：還原為上次儲存的值並標示未儲存
+				$input.val(savedValue).addClass("shipping-no-unsaved");
+				$("<p>", {
+					class: "shipping-no-error",
+					text:
+						"物流單號未儲存" +
+						(errorMessage ? "（" + errorMessage + "）" : "") +
+						"，請重新整理頁面並確認原值後再試一次。" +
+						(newValue ? "輸入的單號：" + newValue : ""),
+				}).appendTo($wrap);
+			});
 	});
 
 	// 訂單管理頁刪除綠界物流資訊

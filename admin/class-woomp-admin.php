@@ -103,7 +103,7 @@ class Woomp_Admin {
 		 * class.
 		 */
 
-		wp_enqueue_script( $this->plugin_name, plugin_dir_url( __FILE__ ) . 'js/woomp-admin.js', [ 'jquery' ], '2.2.5', true );
+		wp_enqueue_script( $this->plugin_name, plugin_dir_url( __FILE__ ) . 'js/woomp-admin.js', [ 'jquery' ], $this->version, true );
 		wp_localize_script(
 			$this->plugin_name,
 			'woompAdmin',

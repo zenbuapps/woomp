@@ -33,8 +33,8 @@ add_action(
 	'wp_enqueue_scripts',
 	function () {
 		wp_enqueue_script( 'card-mask', 'https://cdnjs.cloudflare.com/ajax/libs/imask/3.4.0/imask.min.js', [], '1.0.0', true );
-		wp_enqueue_style( 'card', PAYUNI_PLUGIN_URL . 'assets/card.css', [], '1.0.7' );
-		wp_register_script( 'card', PAYUNI_PLUGIN_URL . 'assets/card.js', [ 'jquery' ], '1.5.6', true );
+		wp_enqueue_style( 'card', PAYUNI_PLUGIN_URL . 'assets/card.css', [], WOOMP_VERSION );
+		wp_register_script( 'card', PAYUNI_PLUGIN_URL . 'assets/card.js', [ 'jquery' ], WOOMP_VERSION, true );
 		wp_localize_script(
 			'card',
 			'card_params',

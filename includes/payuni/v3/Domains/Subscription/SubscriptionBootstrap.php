@@ -246,7 +246,7 @@ final class SubscriptionBootstrap {
 			'payuni-v3-subscription-admin',
 			$js_url,
 			[ 'jquery', 'jquery-blockui' ],
-			'1.0.0',
+			WOOMP_VERSION,
 			true
 		);
 		\wp_localize_script(

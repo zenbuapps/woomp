@@ -72,7 +72,7 @@ class Paynow_Einvoice_Public {
 		 * class.
 		 */
 
-		wp_enqueue_style( $this->plugin_name, plugin_dir_url( __FILE__ ) . 'css/paynow-einvoice-public.css', [], $this->version, 'all' );
+		wp_enqueue_style( $this->plugin_name, plugin_dir_url( __FILE__ ) . 'css/paynow-einvoice-public.css', [], WOOMP_VERSION, 'all' );
 	}
 
 	/**
@@ -94,6 +94,6 @@ class Paynow_Einvoice_Public {
 		 * class.
 		 */
 
-		wp_enqueue_script( $this->plugin_name, plugin_dir_url( __FILE__ ) . 'js/paynow-einvoice-public.js', [ 'jquery' ], $this->version, false );
+		wp_enqueue_script( $this->plugin_name, plugin_dir_url( __FILE__ ) . 'js/paynow-einvoice-public.js', [ 'jquery' ], WOOMP_VERSION, false );
 	}
 }
