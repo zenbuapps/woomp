@@ -152,8 +152,8 @@ class PayNow_Shipping_Order_Admin {
 
 			foreach ( $order->get_items( 'shipping' ) as $item_id => $item ) {
 				if ( PayNow_Shipping::is_paynow_shipping_cvs( $item->get_method_id() ) ) {
-					$iv              = utf8_encode( '12345678' );
-					$key             = utf8_encode( '123456789070828783123456' ); // key length = 24.
+					$iv              = '12345678';
+					$key             = '123456789070828783123456'; // key length = 24.
 					$encrypt_apicode = openssl_encrypt( PayNow_Shipping::$apicode, 'DES-EDE3', $key, OPENSSL_ZERO_PADDING );
 
 					$cvs_data = [
