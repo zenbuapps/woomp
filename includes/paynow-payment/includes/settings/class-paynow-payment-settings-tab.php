@@ -101,7 +101,7 @@ class WC_Settings_Tab_PayNow extends WC_Settings_Page {
 						'title'   => __( 'Debug Log', 'paynow-payment' ),
 						'type'    => 'checkbox',
 						'default' => 'no',
-						'desc'    => sprintf( __( 'Log PayNow payment message, inside <code>%s</code>', 'paynow-payment' ), wc_get_log_file_path( 'paynow-payment' ) ),
+						'desc'    => sprintf( __( 'Log PayNow payment message, inside <code>%s</code>', 'paynow-payment' ), woomp_get_log_file_path( 'paynow-payment' ) ),
 						'id'      => 'paynow_payment_debug_log_enabled',
 					],
 					[

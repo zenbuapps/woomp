@@ -86,7 +86,7 @@ class PayNow_Shipping_Settings_Tab extends WC_Settings_Page {
 						'type'    => 'checkbox',
 						'label'   => __( 'Enable logging', 'paynow-shipping' ),
 						'default' => 'no',
-						'desc'    => sprintf( __( 'Log PayNow Shipping message, inside <code>%s</code>', 'paynow-shipping' ), wc_get_log_file_path( 'paynow-shipping' ) ),
+						'desc'    => sprintf( __( 'Log PayNow Shipping message, inside <code>%s</code>', 'paynow-shipping' ), woomp_get_log_file_path( 'paynow-shipping' ) ),
 						'id'      => 'paynow_shipping_debug_log_enabled',
 					],
 					[

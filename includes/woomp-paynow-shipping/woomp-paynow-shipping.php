@@ -16,7 +16,10 @@ function run_woomp_paynow_shipping() {
 	/**
 	 * Autoload
 	 */
-	\A7\autoload( WOOMP_PLUGIN_DIR . 'includes/woomp-paynow-shipping/src' );
+	// 不自動載入 src/settings：那些是設定陣列檔，會在 plugins_loaded 就呼叫 __()（WP 6.7+ 過早載入翻譯 notice），
+	// 物流方式類別需要時會自行 include。
+	require_once WOOMP_PLUGIN_DIR . 'includes/woomp-paynow-shipping/src/class-woomp-paynow-shipping.php';
+	\A7\autoload( WOOMP_PLUGIN_DIR . 'includes/woomp-paynow-shipping/src/shippings' );
 
 	add_filter( 'woocommerce_shipping_methods', 'woomp_add_paynow_shipping_methods' );
 
