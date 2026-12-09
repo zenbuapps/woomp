@@ -17,7 +17,20 @@ class Ajax {
 	}
 
 	public function __construct() {
-		$this->request = new Request( new CreditSubscription() );
+		// 不在建構時建立閘道：本類別於 plugins_loaded 載入，閘道建構子會呼叫翻譯函式，
+		// 早於 init 會觸發 WP 6.7+ 的 _load_textdomain_just_in_time notice。改為請求時才建立。
+	}
+
+	/**
+	 * 取得手動請款用的 Request（延遲建立）
+	 *
+	 * @return Request
+	 */
+	private function get_request(): Request {
+		if ( null === $this->request ) {
+			$this->request = new Request( new CreditSubscription() );
+		}
+		return $this->request;
 	}
 
 	/**
@@ -52,7 +65,7 @@ class Ajax {
 			}
 
 			$amount = $order->get_total();
-			$this->request->build_subscription_request( (float) $amount, $order );
+			$this->get_request()->build_subscription_request( (float) $amount, $order );
 
 			\wp_send_json_success( __( '扣款成功！即將刷新頁面', 'woomp' ) );
 

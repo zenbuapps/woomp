@@ -245,8 +245,8 @@ class PayNow_Shipping {
 		$pad        = $block_size - ( strlen($apicode) % $block_size );
 		$apicode   .= str_repeat("\0", $pad);
 
-		$iv  = utf8_encode( '12345678' );
-		$key = utf8_encode( '123456789070828783123456' ); // key length = 24.
+		$iv  = '12345678';
+		$key = '123456789070828783123456'; // key length = 24.
 
 		// $encrypt_apicode = openssl_encrypt( $apicode, 'DES-EDE3', $key, OPENSSL_ZERO_PADDING );
 		$encrypt_apicode = openssl_encrypt( $apicode, 'DES-EDE3-ECB', $key, OPENSSL_RAW_DATA | OPENSSL_ZERO_PADDING);
@@ -516,8 +516,8 @@ class PayNow_Shipping {
 		$chosen_shipping_methods = WC()->session->get( 'chosen_shipping_methods' );
 		$chosen_method_id        = strstr( $chosen_shipping_methods[0] ?? '', ':', true );
 
-		$iv              = utf8_encode( '12345678' );
-		$key             = utf8_encode( '123456789070828783123456' ); // key length = 24.
+		$iv              = '12345678';
+		$key             = '123456789070828783123456'; // key length = 24.
 		$encrypt_apicode = openssl_encrypt( self::$apicode, 'DES-EDE3', $key, OPENSSL_ZERO_PADDING );
 
 		$chosen_shipping_methods = WC()->session->get( 'chosen_shipping_methods' );

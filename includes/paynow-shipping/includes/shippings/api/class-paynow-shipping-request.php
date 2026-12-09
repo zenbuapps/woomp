@@ -742,8 +742,8 @@ class PayNow_Shipping_Request {
 	 * @return string
 	 */
 	public static function build_ciphertext( $text ) {
-		$iv  = utf8_encode( '12345678' );
-		$key = utf8_encode( '123456789070828783123456' );
+		$iv  = '12345678';
+		$key = '123456789070828783123456';
 
 		$method = 'DES-EDE3';
 		$option = OPENSSL_NO_PADDING;
