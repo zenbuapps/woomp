@@ -51,8 +51,10 @@ table.shop_table tr > td:last-child {
 	padding: 0 25px 20px;
 }
 
+/* 用 min-height 而非固定高度：label 內含文字＋圖片時，Blocksy 的 flex-wrap 會在窄螢幕換行，
+   固定 38px 會讓內容溢出、和下一個付款方式重疊。 */
 #payment .payment_methods > li > label {
-	height: 38px !important;
+	min-height: 38px;
 }
 
 #paymentWrap {
