@@ -17,9 +17,23 @@ final class RY_Shipping {
 			add_filter( 'woocommerce_shipping_address_map_url_parts', [ __CLASS__, 'fix_cvs_map_address' ] );
 			add_filter( 'woocommerce_admin_order_actions', [ __CLASS__, 'add_admin_order_actions' ], 10, 2 );
 		} else {
-			// 版本號跟隨 Woomp 版本，更新後瀏覽器才會重新下載（RY_WT_VERSION 固定為 1.0.0）
-			wp_register_script( 'ry-shipping', RY_WT_PLUGIN_URL . 'style/js/ry_shipping.js', [ 'jquery' ], WOOMP_VERSION, true );
+			// init 之前註冊 script 會觸發 WP 的 _doing_it_wrong notice，所以延到 init 才註冊。
+			if ( did_action( 'init' ) ) {
+				self::register_scripts();
+			} else {
+				add_action( 'init', [ __CLASS__, 'register_scripts' ] );
+			}
 		}
+	}
+
+	/**
+	 * 註冊前台物流 script（結帳頁選超商時才 enqueue）
+	 *
+	 * @return void
+	 */
+	public static function register_scripts() {
+		// 版本號跟隨 Woomp 版本，更新後瀏覽器才會重新下載（RY_WT_VERSION 固定為 1.0.0）
+		wp_register_script( 'ry-shipping', RY_WT_PLUGIN_URL . 'style/js/ry_shipping.js', [ 'jquery' ], WOOMP_VERSION, true );
 	}
 
 	public static function add_order_statuses( $order_statuses ) {

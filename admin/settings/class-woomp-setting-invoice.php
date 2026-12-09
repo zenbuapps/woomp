@@ -90,7 +90,7 @@ class Woomp_Setting_Invoice extends WC_Settings_Page {
 							'title'   => '除錯資訊',
 							'type'    => 'checkbox',
 							'default' => 'no',
-							'desc'    => sprintf( '紀錄日誌於以下路徑：<code>%s</code>', wc_get_log_file_path( 'woomp-ecpay-invoice' ) ),
+							'desc'    => sprintf( '紀錄日誌於以下路徑：<code>%s</code>', woomp_get_log_file_path( 'woomp-ecpay-invoice' ) ),
 							'id'      => 'wc_woomp_ecpay_invoice_debug_log_enabled',
 						],
 						[
@@ -236,7 +236,7 @@ class Woomp_Setting_Invoice extends WC_Settings_Page {
 							'title'   => '除錯資訊',
 							'type'    => 'checkbox',
 							'default' => 'no',
-							'desc'    => sprintf( '紀錄日誌於以下路徑：<code>%s</code>', wc_get_log_file_path( 'woomp-ezpay-invoice' ) ),
+							'desc'    => sprintf( '紀錄日誌於以下路徑：<code>%s</code>', woomp_get_log_file_path( 'woomp-ezpay-invoice' ) ),
 							'id'      => 'wc_woomp_ezpay_invoice_debug_log_enabled',
 						],
 						[
@@ -424,7 +424,7 @@ class Woomp_Setting_Invoice extends WC_Settings_Page {
 							'type'    => 'checkbox',
 							'label'   => __( 'Enable Logging', 'paynow-einvoice' ),
 							'default' => 'no',
-							'desc'    => sprintf( __( 'Log PayNow E-Invoice message, inside <code>%s</code>', 'paynow-einvoice' ), wc_get_log_file_path( 'paynow-einvoice' ) ),
+							'desc'    => sprintf( __( 'Log PayNow E-Invoice message, inside <code>%s</code>', 'paynow-einvoice' ), woomp_get_log_file_path( 'paynow-einvoice' ) ),
 							'id'      => 'paynow_einvoice_debug_log_enabled',
 						],
 						'mem_cid'                 => [
@@ -575,12 +575,16 @@ class Woomp_Setting_Invoice extends WC_Settings_Page {
 			wp_safe_redirect( admin_url( 'admin.php?page=wc-settings&tab=woomp_setting_invoice&section=ecpay' ) );
 		}
 		$settings = $this->get_settings( $current_section );
-		WC_Admin_Settings::output_fields( $settings );
+		// 未指定或未知 section 時 get_settings() 回傳 null，WC 會 foreach null 產生 warning.
+		WC_Admin_Settings::output_fields( is_array( $settings ) ? $settings : [] );
 	}
 
 	public function save() {
 		global $current_section;
 		$settings = $this->get_settings( $current_section );
+		if ( ! is_array( $settings ) ) {
+			return;
+		}
 		WC_Admin_Settings::save_fields( $settings );
 	}
 }

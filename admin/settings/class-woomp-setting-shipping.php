@@ -123,7 +123,7 @@ class Woomp_Setting_Shipping extends WC_Settings_Page {
 								'type'    => 'checkbox',
 								'label'   => __( 'Enable logging', 'paynow-shipping' ),
 								'default' => 'no',
-								'desc'    => sprintf( __( 'Log PayNow Shipping message, inside <code>%s</code>', 'paynow-shipping' ), wc_get_log_file_path( 'paynow-shipping' ) ),
+								'desc'    => sprintf( __( 'Log PayNow Shipping message, inside <code>%s</code>', 'paynow-shipping' ), woomp_get_log_file_path( 'paynow-shipping' ) ),
 								'id'      => 'paynow_shipping_debug_log_enabled',
 							],
 							[
@@ -279,12 +279,16 @@ class Woomp_Setting_Shipping extends WC_Settings_Page {
 			wp_safe_redirect( admin_url( 'admin.php?page=wc-settings&tab=woomp_setting_shipping&section=ecpay' ) );
 		}
 		$settings = $this->get_settings( $current_section );
-		WC_Admin_Settings::output_fields( $settings );
+		// 未指定或未知 section 時 get_settings() 回傳 null，WC 會 foreach null 產生 warning.
+		WC_Admin_Settings::output_fields( is_array( $settings ) ? $settings : [] );
 	}
 
 	public function save() {
 		global $current_section;
 		$settings = $this->get_settings( $current_section );
+		if ( ! is_array( $settings ) ) {
+			return;
+		}
 		WC_Admin_Settings::save_fields( $settings );
 	}
 }

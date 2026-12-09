@@ -134,7 +134,7 @@ class Woomp_Setting_Gateway extends WC_Settings_Page {
 							'title'   => __( 'Debug Log', 'paynow-payment' ),
 							'type'    => 'checkbox',
 							'default' => 'no',
-							'desc'    => sprintf( __( 'Log PayNow payment message, inside <code>%s</code>', 'paynow-payment' ), wc_get_log_file_path( 'paynow-payment' ) ),
+							'desc'    => sprintf( __( 'Log PayNow payment message, inside <code>%s</code>', 'paynow-payment' ), woomp_get_log_file_path( 'paynow-payment' ) ),
 							'id'      => 'paynow_payment_debug_log_enabled',
 						],
 						[
@@ -205,7 +205,7 @@ class Woomp_Setting_Gateway extends WC_Settings_Page {
 							'title'   => __( 'Log Enable', 'woocommerce-gateway-linepay' ),
 							'type'    => 'checkbox',
 							'default' => 'no',
-							'desc'    => sprintf( __( 'Your log information will be saved in the following location.', 'woocommerce-gateway-linepay' ) . '<code>%s</code>', wc_get_log_file_path( 'linepay' ) ),
+							'desc'    => sprintf( __( 'Your log information will be saved in the following location.', 'woocommerce-gateway-linepay' ) . '<code>%s</code>', woomp_get_log_file_path( 'linepay' ) ),
 							'id'      => 'linepay_log_enabled',
 						],
 						[
@@ -450,7 +450,8 @@ class Woomp_Setting_Gateway extends WC_Settings_Page {
 			wp_safe_redirect( admin_url( 'admin.php?page=wc-settings&tab=woomp_setting_gateway&section=payuni' ) );
 		}
 		$settings = $this->get_settings( $current_section );
-		WC_Admin_Settings::output_fields( $settings );
+		// 未指定或未知 section 時 get_settings() 回傳 null，WC 會 foreach null 產生 warning.
+		WC_Admin_Settings::output_fields( is_array( $settings ) ? $settings : [] );
 	}
 
 	public function save() {
@@ -476,6 +477,9 @@ class Woomp_Setting_Gateway extends WC_Settings_Page {
 			}
 		}
 		$settings = $this->get_settings( $current_section );
+		if ( ! is_array( $settings ) ) {
+			return;
+		}
 
 		WC_Admin_Settings::save_fields( $settings );
 	}

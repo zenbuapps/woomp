@@ -11,6 +11,25 @@ define( 'WOOMP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WOOMP_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );
 define( 'WOOMP_ACTIVE_PLUGINS', apply_filters( 'active_plugins', get_option( 'active_plugins' ) ) );
 
+if ( ! function_exists( 'woomp_get_log_file_path' ) ) {
+	/**
+	 * 取得日誌位置說明文字（設定頁顯示用）
+	 *
+	 * WooCommerce 8.6 起 wc_get_log_file_path() 已棄用（WP_DEBUG 下會出現棄用訊息），
+	 * 新版改顯示日誌目錄與檔名格式；舊版維持原本的完整路徑。
+	 *
+	 * @param string $source 日誌來源（handle）.
+	 * @return string
+	 */
+	function woomp_get_log_file_path( $source ) {
+		if ( defined( 'WC_VERSION' ) && version_compare( WC_VERSION, '8.6.0', '<' ) && function_exists( 'wc_get_log_file_path' ) ) {
+			return wc_get_log_file_path( $source );
+		}
+		$dir = defined( 'WC_LOG_DIR' ) ? WC_LOG_DIR : '';
+		return $dir . sanitize_file_name( $source ) . '-*.log';
+	}
+}
+
 
 // If this file is called directly, abort.
 if ( ! defined( 'WPINC' ) ) {

@@ -74,7 +74,7 @@ class WC_Settings_Tab_PayNow_EInvoice extends WC_Settings_Page {
 						'type'    => 'checkbox',
 						'label'   => __( 'Enable Logging', 'paynow-einvoice' ),
 						'default' => 'no',
-						'desc'    => sprintf( __( 'Log PayNow E-Invoice message, inside <code>%s</code>', 'paynow-einvoice' ), wc_get_log_file_path( 'paynow-einvoice' ) ),
+						'desc'    => sprintf( __( 'Log PayNow E-Invoice message, inside <code>%s</code>', 'paynow-einvoice' ), woomp_get_log_file_path( 'paynow-einvoice' ) ),
 						'id'      => 'paynow_einvoice_debug_log_enabled',
 					],
 					'mem_cid'                 => [
