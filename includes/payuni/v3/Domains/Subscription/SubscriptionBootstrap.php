@@ -89,7 +89,7 @@ final class SubscriptionBootstrap {
 	/**
 	 * 條件顯示付款閘道
 	 *
-	 * 根據購物車商品類型控制訂閱閘道的顯示。
+	 * 根據購物車商品類型控制訂閱閘道的顯示；order-pay 付含訂閱的訂單時，V3 改看訂單內容。
 	 * V1/V3 的啟用/停用由 WooCommerce 原生閘道設定控制。
 	 *
 	 * @param array $available_gateways 可用的付款閘道
@@ -116,20 +116,100 @@ final class SubscriptionBootstrap {
 			return $available_gateways;
 		}
 
+		// order-pay 付待付款訂單（非換卡）時，V3 要看的是「這張訂單」而不是購物車（issue #173）：
+		// 客人從「請完成付款」連結補付訂閱母單時購物車是空的，依購物車過濾會把 V3 定期定額拿掉。
+		// 只放回 V3；V1 照舊依購物車過濾。
+		$v3_gateway = $available_gateways[ self::V3_GATEWAY_ID ] ?? null;
+
 		// 收集購物車中的商品類型
 		$product_types = self::get_cart_product_types();
 
 		// 根據購物車商品類型過濾（非訂閱商品時隱藏訂閱閘道）
 		$available_gateways = self::filter_gateways_by_cart( $available_gateways, $product_types );
 
+		if ( null !== $v3_gateway && null !== self::get_order_pay_subscription_order() ) {
+			$available_gateways[ self::V3_GATEWAY_ID ] = $v3_gateway;
+		}
+
 		return $available_gateways;
+	}
+
+	/**
+	 * 取得 order-pay 頁正在付款、且含訂閱商品的訂單（issue #173）
+	 *
+	 * 條件：結帳頁 + order-pay endpoint + 不是換卡請求 + 訂單含訂閱。
+	 * 換卡頁另有 PaymentMethodChange 的流程，這裡一律排除。
+	 *
+	 * @return \WC_Order|null 不符合時回傳 null
+	 */
+	public static function get_order_pay_subscription_order(): ?\WC_Order {
+		if ( ! \function_exists( 'is_checkout' ) || ! \is_checkout() || ! \is_wc_endpoint_url( 'order-pay' ) ) {
+			return null;
+		}
+
+		if ( PaymentMethodChange::is_change_request() ) {
+			return null;
+		}
+
+		global $wp;
+		$order_id = isset( $wp->query_vars['order-pay'] ) ? \absint( $wp->query_vars['order-pay'] ) : 0;
+		if ( $order_id <= 0 ) {
+			return null;
+		}
+
+		$order = \wc_get_order( $order_id );
+		if ( ! $order instanceof \WC_Order ) {
+			return null;
+		}
+
+		// 訂閱物件本身不是 order-pay 付款的對象（換卡已在上面排除）
+		if ( \function_exists( 'wcs_is_subscription' ) && \wcs_is_subscription( $order ) ) {
+			return null;
+		}
+
+		return self::order_contains_subscription( $order ) ? $order : null;
+	}
+
+	/**
+	 * 訂單是否含訂閱商品
+	 *
+	 * 先看 WCS 的訂單關聯（母單、續訂、重新訂閱、升降級），再看品項的商品類型
+	 * （與購物車判斷相同的 subscription / variable-subscription），WCS 未啟用時只看商品類型。
+	 *
+	 * @param \WC_Order $order 訂單
+	 *
+	 * @return bool
+	 */
+	public static function order_contains_subscription( \WC_Order $order ): bool {
+		if ( \function_exists( 'wcs_order_contains_subscription' )
+			&& \wcs_order_contains_subscription( $order, [ 'parent', 'renewal', 'resubscribe', 'switch' ] ) ) {
+			return true;
+		}
+
+		foreach ( $order->get_items() as $item ) {
+			if ( ! $item instanceof \WC_Order_Item_Product ) {
+				continue;
+			}
+
+			$product_id = $item->get_product_id();
+			if ( $product_id <= 0 ) {
+				continue;
+			}
+
+			$product_type = \WC_Product_Factory::get_product_type( $product_id );
+			if ( \in_array( $product_type, [ 'subscription', 'variable-subscription' ], true ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
 	 * 是否為訂閱換卡頁
 	 *
 	 * 換卡頁 = 結帳頁 + order-pay endpoint + WCS 換卡請求。
-	 * order-pay 付待付款訂單（非換卡）不算，仍依購物車過濾。
+	 * order-pay 付待付款訂單（非換卡）不算，見 get_order_pay_subscription_order()。
 	 *
 	 * @return bool
 	 */

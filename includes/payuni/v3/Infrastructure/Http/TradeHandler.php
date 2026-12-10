@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace J7\Payuni\Infrastructure\Http;
 
 use J7\Payuni\Contracts\DTOs\SettingDTO;
+use J7\Payuni\Domains\Subscription\OrderPaySubscriptionSwitch;
 use J7\Payuni\Shared\Enums\EMode;
 use J7\Payuni\Shared\Utils\EncryptUtils;
 use J7\Payuni\Shared\Utils\LogMaskUtils;
@@ -304,6 +305,7 @@ final class TradeHandler
 					$token_id    = $this->save_payment_token( $user_id, $card_hash, $card_6no, $card_4no, $credit_life, $token_gateway_id );
 					if ( $is_subscription && $token_id ) {
 						self::bind_token_to_subscriptions( $order, $token_id );
+						OrderPaySubscriptionSwitch::maybe_switch( $order, (int) $token_id );
 					}
 				}
 				$this->warn_if_subscription_token_missing($order, $is_subscription, $card_hash);
@@ -329,6 +331,8 @@ final class TradeHandler
 				$token_id    = $this->save_payment_token( $user_id, $card_hash, $card_6no, $card_4no, $credit_life, $token_gateway_id );
 				if ( $is_subscription && $token_id ) {
 					self::bind_token_to_subscriptions( $order, $token_id );
+					// order-pay 補付訂閱母單（issue #173）：把訂閱付款方式切成 V3；沒有旗標時不動
+					OrderPaySubscriptionSwitch::maybe_switch( $order, (int) $token_id );
 				}
 			}
 			$this->warn_if_subscription_token_missing($order, $is_subscription, $card_hash);

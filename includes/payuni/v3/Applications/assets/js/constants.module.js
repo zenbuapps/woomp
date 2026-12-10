@@ -89,7 +89,7 @@ export const TOKEN_TYPE = Object.freeze({
 export const PAGE_CONTEXT = Object.freeze({
     /** 一般結帳頁（form.checkout，經 wc-ajax checkout 建立訂單） */
     CHECKOUT: 'checkout',
-    /** 訂閱換卡頁（order-pay?change_payment_method=，以原生方式送出 form#order_review） */
+    /** order-pay：訂閱換卡頁（?change_payment_method=）或付含訂閱的待付款訂單，以原生方式送出 form#order_review */
     ORDER_PAY: 'order-pay'
 });
 
@@ -101,7 +101,7 @@ export const PAGE_CONTEXT = Object.freeze({
 export const WC_SELECTORS = Object.freeze({
     /** 結帳表單 */
     CHECKOUT_FORM: 'form.checkout',
-    /** order-pay 表單（WCS 換卡頁 form-change-payment-method.php） */
+    /** order-pay 表單（WCS 換卡頁 form-change-payment-method.php、WC 付款頁 form-pay.php） */
     ORDER_PAY_FORM: 'form#order_review',
     /** 下單按鈕 */
     PLACE_ORDER_BTN: '#place_order',

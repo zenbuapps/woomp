@@ -510,6 +510,207 @@ final class SubscriptionV3BootstrapTest extends WP_UnitTestCase {
 	}
 
 	// ──────────────────────────────────────────────
+	// 7. order-pay 付含訂閱的待付款訂單（issue #173）
+	// ──────────────────────────────────────────────
+
+	/**
+	 * T-O1：order-pay 補付訂閱母單（WCS 關聯），購物車是空的 → 保留 V3、V1 照舊移除
+	 *
+	 * @testdox T-O1 order-pay 補付訂閱母單時應顯示 V3 定期定額（V1 照舊依購物車移除）
+	 * @group happy
+	 */
+	public function test_T_O1_order_pay_訂閱母單顯示V3(): void {
+		if ( ! class_exists( 'WC_Subscription' ) || ! function_exists( 'wcs_create_subscription' ) ) {
+			$this->markTestSkipped( 'WooCommerce Subscriptions 未載入' );
+		}
+
+		$customer_id = $this->factory()->user->create( [ 'role' => 'customer' ] );
+		$parent      = $this->create_pending_order( $customer_id, $this->create_product( 'simple' ) );
+		$subscription = wcs_create_subscription(
+			[
+				'order_id'         => $parent->get_id(),
+				'customer_id'      => $customer_id,
+				'billing_period'   => 'month',
+				'billing_interval' => 1,
+				'status'           => 'pending',
+			]
+		);
+		$this->assertNotWPError( $subscription );
+		$this->assertTrue( wcs_order_contains_subscription( $parent, 'parent' ), '前提：訂單是訂閱母單' );
+		$this->assert_cart_has_no_subscription();
+
+		$this->enter_order_pay_context( false, (string) $parent->get_id() );
+
+		$this->assertSame(
+			$parent->get_id(),
+			\J7\Payuni\Domains\Subscription\SubscriptionBootstrap::get_order_pay_subscription_order()?->get_id()
+		);
+
+		$result = \J7\Payuni\Domains\Subscription\SubscriptionBootstrap::conditional_payment_gateways( $this->make_gateways() );
+
+		$this->assertArrayHasKey( self::V3_ID, $result, 'order-pay 補付訂閱母單必須顯示 V3 定期定額' );
+		$this->assertArrayNotHasKey( self::V1_ID, $result, 'V1 維持現狀：依購物車過濾（購物車是空的 → 移除）' );
+		$this->assertArrayHasKey( 'payuni-credit-v3', $result, '一般信用卡閘道不受影響' );
+	}
+
+	/**
+	 * T-O2：order-pay 付的訂單沒有 WCS 關聯，但品項是訂閱商品 → 保留 V3（不依賴 WCS 函式）
+	 *
+	 * @testdox T-O2 order-pay 訂單品項為訂閱商品類型時應顯示 V3 定期定額
+	 */
+	public function test_T_O2_order_pay_訂閱商品品項顯示V3(): void {
+		$customer_id = $this->factory()->user->create( [ 'role' => 'customer' ] );
+		$order       = $this->create_pending_order( $customer_id, $this->create_product( 'subscription' ) );
+		$this->assert_cart_has_no_subscription();
+
+		$this->enter_order_pay_context( false, (string) $order->get_id() );
+
+		$result = \J7\Payuni\Domains\Subscription\SubscriptionBootstrap::conditional_payment_gateways( $this->make_gateways() );
+
+		$this->assertArrayHasKey( self::V3_ID, $result, '訂單含訂閱商品時 order-pay 必須顯示 V3 定期定額' );
+		$this->assertArrayNotHasKey( self::V1_ID, $result, 'V1 維持現狀' );
+	}
+
+	/**
+	 * T-O3：order-pay 付一般商品訂單 → V1、V3 都不顯示
+	 *
+	 * @testdox T-O3 order-pay 付非訂閱訂單時不應顯示 V1、V3 定期定額
+	 * @group edge
+	 */
+	public function test_T_O3_order_pay_非訂閱訂單不顯示(): void {
+		$customer_id = $this->factory()->user->create( [ 'role' => 'customer' ] );
+		$order       = $this->create_pending_order( $customer_id, $this->create_product( 'simple' ) );
+
+		$this->enter_order_pay_context( false, (string) $order->get_id() );
+
+		$this->assertNull( \J7\Payuni\Domains\Subscription\SubscriptionBootstrap::get_order_pay_subscription_order() );
+
+		$result = \J7\Payuni\Domains\Subscription\SubscriptionBootstrap::conditional_payment_gateways( $this->make_gateways() );
+
+		$this->assertArrayNotHasKey( self::V3_ID, $result, '非訂閱訂單不應顯示 V3 定期定額' );
+		$this->assertArrayNotHasKey( self::V1_ID, $result, '非訂閱訂單不應顯示 V1 定期定額' );
+		$this->assertArrayHasKey( 'payuni-credit-v3', $result, '一般信用卡閘道應保留' );
+	}
+
+	/**
+	 * T-O4：一般結帳頁（不是 order-pay）、購物車沒有訂閱 → 照舊移除 V1、V3
+	 *
+	 * 即使 query var 殘留訂閱訂單 ID 也不可放行：只有 order-pay endpoint 才看訂單。
+	 *
+	 * @testdox T-O4 一般結帳頁不受影響：購物車無訂閱時仍移除 V1、V3
+	 * @group edge
+	 */
+	public function test_T_O4_一般結帳不受影響(): void {
+		$customer_id = $this->factory()->user->create( [ 'role' => 'customer' ] );
+		$order       = $this->create_pending_order( $customer_id, $this->create_product( 'subscription' ) );
+
+		add_filter( 'woocommerce_is_checkout', '__return_true' );
+		$_GET_backup = $_GET;
+		$_GET['pay_for_order'] = 'true';
+		$_GET['order_id']      = (string) $order->get_id();
+		try {
+			$this->assertTrue( is_checkout(), '前提：結帳頁' );
+			$this->assertFalse( is_wc_endpoint_url( 'order-pay' ), '前提：不是 order-pay endpoint' );
+			$this->assertNull( \J7\Payuni\Domains\Subscription\SubscriptionBootstrap::get_order_pay_subscription_order() );
+
+			$result = \J7\Payuni\Domains\Subscription\SubscriptionBootstrap::conditional_payment_gateways( $this->make_gateways() );
+		} finally {
+			remove_filter( 'woocommerce_is_checkout', '__return_true' );
+			$_GET = $_GET_backup;
+		}
+
+		$this->assertArrayNotHasKey( self::V3_ID, $result, '一般結帳購物車無訂閱時不應顯示 V3' );
+		$this->assertArrayNotHasKey( self::V1_ID, $result, '一般結帳購物車無訂閱時不應顯示 V1' );
+	}
+
+	/**
+	 * T-O5：換卡頁即使 order-pay 的 ID 是訂閱母單，也走既有換卡邏輯（不受 #173 影響）
+	 *
+	 * @testdox T-O5 換卡頁不走 order-pay 訂單判斷，行為與既有相同（V3 保留、V1 移除）
+	 * @group edge
+	 */
+	public function test_T_O5_換卡頁不走訂單判斷(): void {
+		$customer_id = $this->factory()->user->create( [ 'role' => 'customer' ] );
+		$order       = $this->create_pending_order( $customer_id, $this->create_product( 'subscription' ) );
+
+		$this->enter_order_pay_context( true, (string) $order->get_id() );
+		$this->assert_context_is_change_page();
+
+		$this->assertNull(
+			\J7\Payuni\Domains\Subscription\SubscriptionBootstrap::get_order_pay_subscription_order(),
+			'換卡請求不算 order-pay 付款'
+		);
+
+		$result = \J7\Payuni\Domains\Subscription\SubscriptionBootstrap::conditional_payment_gateways( $this->make_gateways() );
+		$this->assertArrayHasKey( self::V3_ID, $result );
+		$this->assertArrayNotHasKey( self::V1_ID, $result );
+	}
+
+	/**
+	 * T-O6：V3 定期定額沒啟用（不在可用閘道）時，order-pay 訂閱母單也不會憑空加回 V3
+	 *
+	 * @testdox T-O6 V3 不在可用閘道時 order-pay 不會加回 V3
+	 * @group edge
+	 */
+	public function test_T_O6_V3未啟用時不加回(): void {
+		$customer_id = $this->factory()->user->create( [ 'role' => 'customer' ] );
+		$order       = $this->create_pending_order( $customer_id, $this->create_product( 'subscription' ) );
+
+		$this->enter_order_pay_context( false, (string) $order->get_id() );
+
+		$gateways = $this->make_gateways();
+		unset( $gateways[ self::V3_ID ] );
+
+		$result = \J7\Payuni\Domains\Subscription\SubscriptionBootstrap::conditional_payment_gateways( $gateways );
+
+		$this->assertArrayNotHasKey( self::V3_ID, $result );
+	}
+
+	/**
+	 * T-O7：order-pay 送出時把 POST 的 sdk_token_tmp 暫存到訂單（只處理 V3 定期定額）
+	 *
+	 * @testdox T-O7 woocommerce_before_pay_action 會暫存 V3 定期定額的 sdk_token_tmp，其他付款方式不動
+	 */
+	public function test_T_O7_before_pay_action暫存sdk_token(): void {
+		$this->assertNotFalse(
+			has_action( 'woocommerce_before_pay_action', [ \J7\Payuni\Bootstrap::class, 'save_order_pay_tmp_data' ] ),
+			'必須註冊 woocommerce_before_pay_action'
+		);
+
+		$customer_id = $this->factory()->user->create( [ 'role' => 'customer' ] );
+		$order       = $this->create_pending_order( $customer_id, $this->create_product( 'subscription' ) );
+		$order->update_meta_data( 'payuni_use_saved_token', 'yes' );
+		$order->update_meta_data( 'payuni_saved_token_id', '99' );
+		$order->save();
+
+		$post_backup = $_POST;
+		try {
+			$_POST = [
+				'payment_method' => 'payuni-credit-v3',
+				'sdk_token_tmp'  => 'TOKEN-OTHER',
+			];
+			\J7\Payuni\Bootstrap::save_order_pay_tmp_data( $order );
+			$this->assertSame( '', (string) wc_get_order( $order->get_id() )->get_meta( 'sdk_token_tmp' ), '其他付款方式不處理' );
+
+			$_POST = [
+				'payment_method' => self::V3_ID,
+				'sdk_token_tmp'  => 'TOKEN-V3-ORDER-PAY',
+			];
+			\J7\Payuni\Bootstrap::save_order_pay_tmp_data( $order );
+		} finally {
+			$_POST = $post_backup;
+		}
+
+		$reloaded = wc_get_order( $order->get_id() );
+		$this->assertSame( 'TOKEN-V3-ORDER-PAY', $reloaded->get_meta( 'sdk_token_tmp' ) );
+		$this->assertSame( '', (string) $reloaded->get_meta( 'payuni_use_saved_token' ), '新卡送出時清掉舊的「使用已存卡片」暫存' );
+		$this->assertSame( '', (string) $reloaded->get_meta( 'payuni_saved_token_id' ) );
+
+		[ $sdk_token ] = \J7\Payuni\Shared\Utils\OrderUtils::get_tmp_data( $reloaded );
+		$this->assertSame( 'TOKEN-V3-ORDER-PAY', $sdk_token, 'process_payment 讀得到 order-pay 送出的 SDK Token' );
+	}
+
+	// ──────────────────────────────────────────────
 	// 輔助方法
 	// ──────────────────────────────────────────────
 
@@ -528,6 +729,64 @@ final class SubscriptionV3BootstrapTest extends WP_UnitTestCase {
 		error_reporting( $previous );
 
 		return $gateways;
+	}
+
+	/**
+	 * 建立商品
+	 *
+	 * @param string $type 'simple' 或 'subscription'（以 product_type 分類設定，不依賴 WCS 的商品類別）
+	 *
+	 * @return int 商品 ID
+	 */
+	private function create_product( string $type ): int {
+		$product = new \WC_Product_Simple();
+		$product->set_name( 'issue-173-' . $type );
+		$product->set_regular_price( '100' );
+		$product->save();
+
+		if ( 'simple' !== $type ) {
+			wp_set_object_terms( $product->get_id(), $type, 'product_type' );
+			\WC_Cache_Helper::invalidate_cache_group( 'product_' . $product->get_id() );
+			wp_cache_delete( 'woocommerce_product_type_' . $product->get_id(), 'products' );
+		}
+
+		$this->assertSame( $type, \WC_Product_Factory::get_product_type( $product->get_id() ), "前提：商品類型為 {$type}" );
+
+		return $product->get_id();
+	}
+
+	/**
+	 * 建立待付款訂單
+	 *
+	 * @param int $customer_id 客戶 ID
+	 * @param int $product_id  商品 ID
+	 *
+	 * @return \WC_Order
+	 */
+	private function create_pending_order( int $customer_id, int $product_id ): \WC_Order {
+		$order = wc_create_order( [ 'customer_id' => $customer_id ] );
+		$item  = new \WC_Order_Item_Product();
+		$item->set_product_id( $product_id );
+		$item->set_name( 'issue-173' );
+		$item->set_quantity( 1 );
+		$item->set_total( '100' );
+		$order->add_item( $item );
+		$order->set_total( 100 );
+		$order->set_status( 'pending' );
+		$order->save();
+
+		return $order;
+	}
+
+	/**
+	 * 斷言購物車沒有訂閱商品（模擬「請完成付款」連結進 order-pay 時購物車是空的）
+	 *
+	 * @return void
+	 */
+	private function assert_cart_has_no_subscription(): void {
+		if ( WC()->cart ) {
+			WC()->cart->empty_cart();
+		}
 	}
 
 	/**

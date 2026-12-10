@@ -7,6 +7,7 @@ namespace J7\Payuni;
 use J7\Payuni\Contracts\DTOs\SdkDTO;
 use J7\Payuni\Contracts\DTOs\SettingDTO;
 use J7\Payuni\Domains\Reconciliation\PendingReconciler;
+use J7\Payuni\Domains\Subscription\OrderPaySubscriptionSwitch;
 use J7\Payuni\Domains\Subscription\PaymentMethodChange;
 use J7\Payuni\Domains\Subscription\SubscriptionBootstrap;
 use J7\Payuni\Infrastructure\Http\HttpClient;
@@ -43,6 +44,8 @@ final class Bootstrap
 
 		// 結帳流程
 		\add_action('woocommerce_checkout_order_processed', [__CLASS__, 'save_payuni_card_hash'], 10, 3);
+		// order-pay 付含訂閱的訂單（issue #173）：沒有 woocommerce_checkout_order_processed，改在 pay_action 時暫存 SDK Token
+		\add_action('woocommerce_before_pay_action', [__CLASS__, 'save_order_pay_tmp_data'], 10, 1);
 		\add_filter('woocommerce_checkout_fields', [OrderUtils::class, 'extend_checkout_field']);
 
 		// 我的帳號「新增付款方式」：V3 尚未實作這頁的綁卡流程，先不列出（issue #157）
@@ -135,12 +138,14 @@ final class Bootstrap
 
 		$sdk_token        = '';
 		$sdk_error_detail = '';
-		// 訂閱換卡頁（order-pay?change_payment_method=）：購物車是空的，不能依購物車判斷，
-		// 一律強制約定信用卡，前端改走 order-pay 原生送出流程（PAGE_CONTEXT）。
-		$is_change_payment = PaymentMethodChange::is_change_payment_page();
+		// 訂閱換卡頁（order-pay?change_payment_method=）與 order-pay 付含訂閱的訂單（issue #173）：
+		// 購物車是空的，不能依購物車判斷，一律強制約定信用卡，前端改走 order-pay 原生送出流程（PAGE_CONTEXT）。
+		$is_change_payment         = PaymentMethodChange::is_change_payment_page();
+		$is_order_pay_subscription = null !== SubscriptionBootstrap::get_order_pay_subscription_order();
+		$is_order_pay              = $is_change_payment || $is_order_pay_subscription;
 		// 購物車含訂閱商品或換卡時，Token 必須是「強制約定信用卡」(3) 才會壓 CreditHash 供後續幕後續扣；
 		// 一般結帳沿用「記憶卡號」(2)。此值必須在 token_get 之前決定，且與前端 getTradeResult({ useTokenType }) 一致。
-		$use_token_type = ( $is_change_payment || self::cart_contains_subscription() ) ? EUseTokenType::FORCE_BIND : EUseTokenType::REMEMBER_CARD;
+		$use_token_type = ( $is_order_pay || self::cart_contains_subscription() ) ? EUseTokenType::FORCE_BIND : EUseTokenType::REMEMBER_CARD;
 		try {
 			$token = (new HttpClient())->get_sdk_token($use_token_type);
 			$sdk = SdkDTO::from($token);
@@ -165,8 +170,8 @@ final class Bootstrap
 				// 前端 getTradeResult({ useTokenType }) 必須送出與 token_get 相同的值，
 				// 否則 PayUni 不執行綁定、授權成功卻不回 CreditHash，後續無法幕後續扣。
 				'USE_TOKEN_TYPE'      => $use_token_type->value,
-				// 'order-pay'：換卡頁，前端以原生方式送出 form#order_review；'checkout'：一般結帳
-				'PAGE_CONTEXT'        => $is_change_payment ? 'order-pay' : 'checkout',
+				// 'order-pay'：換卡頁或 order-pay 付含訂閱的訂單，前端以原生方式送出 form#order_review；'checkout'：一般結帳
+				'PAGE_CONTEXT'        => $is_order_pay ? 'order-pay' : 'checkout',
 				'ERROR_MAPPER'        => HttpClient::$error_mapper
 			]
 		);
@@ -217,6 +222,44 @@ final class Bootstrap
 		}
 
 		return false;
+	}
+
+	/**
+	 * order-pay 付款時暫存 SDK Token 等資料（issue #173）
+	 *
+	 * 一般結帳由 save_payuni_card_hash() 在 woocommerce_checkout_order_processed 暫存；
+	 * order-pay 走 WC_Form_Handler::pay_action()，不會觸發該 hook，閘道的 process_payment()
+	 * 讀不到 sdk_token_tmp。WC 在此 hook 之前已驗過 woocommerce-pay nonce 與 order key。
+	 *
+	 * @param \WC_Order $order 正在付款的訂單
+	 *
+	 * @return void
+	 */
+	public static function save_order_pay_tmp_data($order): void
+	{
+		if (!$order instanceof \WC_Order) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- WC pay_action 已驗 woocommerce-pay nonce
+		$payment_method = isset($_POST['payment_method']) ? \sanitize_text_field(\wp_unslash($_POST['payment_method'])) : '';
+		// 補付訂閱母單：成功後要把訂閱付款方式切成 V3（OrderPaySubscriptionSwitch::maybe_switch()）
+		OrderPaySubscriptionSwitch::mark($order, $payment_method);
+
+		if ($payment_method !== \PAYUNI\Gateways\CreditSubscriptionV3::ID) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		$sdk_token = isset($_POST['sdk_token_tmp']) ? \sanitize_text_field(\wp_unslash($_POST['sdk_token_tmp'])) : '';
+		if ('' === $sdk_token) {
+			return;
+		}
+
+		// 這次送出的是新卡：清掉先前結帳殘留的「使用已存卡片」暫存，避免 process_payment 誤用舊選擇
+		$order->delete_meta_data('payuni_use_saved_token');
+		$order->delete_meta_data('payuni_saved_token_id');
+		OrderUtils::update_tmp_data($order, ['sdk_token_tmp' => $sdk_token]);
 	}
 
 	/**

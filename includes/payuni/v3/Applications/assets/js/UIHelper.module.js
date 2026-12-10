@@ -22,7 +22,7 @@ class UIHelper {
      * 建構函式
      */
     constructor() {
-        // 換卡頁沒有 form.checkout，錯誤訊息與 processing 樣式改掛在 form#order_review
+        // order-pay 頁（換卡、付待付款訂單）沒有 form.checkout，錯誤訊息與 processing 樣式改掛在 form#order_review
         const formSelector = params.PAGE_CONTEXT === PAGE_CONTEXT.ORDER_PAY
             ? WC_SELECTORS.ORDER_PAY_FORM
             : WC_SELECTORS.CHECKOUT_FORM;
