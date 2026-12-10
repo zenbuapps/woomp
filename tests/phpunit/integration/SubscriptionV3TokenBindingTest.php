@@ -613,7 +613,7 @@ final class SubscriptionV3TokenBindingTest extends WP_UnitTestCase {
 	/**
 	 * 進入情境前的狀態
 	 *
-	 * @var array{get: array, order_pay: mixed, flag: bool}
+	 * @var array{get: array, order_pay: mixed, flag: bool, v3_enabled?: string}
 	 */
 	private array $saved_context = [];
 
@@ -638,6 +638,13 @@ final class SubscriptionV3TokenBindingTest extends WP_UnitTestCase {
 		unset( $GLOBALS['wp']->query_vars['order-pay'] );
 		if ( $has_wcs ) {
 			\WC_Subscriptions_Change_Payment_Gateway::$is_request_to_change_payment = false;
+		}
+
+		// 前提：V3 定期定額閘道已啟用（issue #152：兩個 V3 都停用時結帳頁不載入 SDK）
+		$v3 = $this->v3_subscription_gateway();
+		if ( $v3 ) {
+			$this->saved_context['v3_enabled'] = (string) $v3->enabled;
+			$v3->enabled                       = 'yes';
 		}
 
 		if ( null !== $order_pay ) {
@@ -671,6 +678,10 @@ final class SubscriptionV3TokenBindingTest extends WP_UnitTestCase {
 		if ( class_exists( 'WC_Subscriptions_Change_Payment_Gateway' ) ) {
 			\WC_Subscriptions_Change_Payment_Gateway::$is_request_to_change_payment = $this->saved_context['flag'];
 		}
+		$v3 = $this->v3_subscription_gateway();
+		if ( $v3 && isset( $this->saved_context['v3_enabled'] ) ) {
+			$v3->enabled = $this->saved_context['v3_enabled'];
+		}
 		foreach ( [ 'uni-payment-checkout', 'uni-payment' ] as $handle ) {
 			wp_dequeue_script( $handle );
 			wp_deregister_script( $handle );
@@ -679,6 +690,19 @@ final class SubscriptionV3TokenBindingTest extends WP_UnitTestCase {
 		wp_deregister_style( 'payuni-checkout-v3' );
 
 		$this->in_checkout_context = false;
+	}
+
+	/**
+	 * WC 已註冊的 V3 定期定額閘道實例（不重新 init）
+	 *
+	 * @return \WC_Payment_Gateway|null
+	 */
+	private function v3_subscription_gateway(): ?\WC_Payment_Gateway {
+		$previous = error_reporting( E_ALL & ~E_DEPRECATED );
+		$gateways = WC()->payment_gateways()->payment_gateways();
+		error_reporting( $previous );
+
+		return $gateways['payuni-credit-subscription-v3'] ?? null;
 	}
 
 	/**

@@ -99,6 +99,11 @@ final class Bootstrap
 			return;
 		}
 
+		// 兩個 V3 閘道都沒啟用：不載入 SDK／CSS、不呼叫 token_get（issue #152）
+		if ( ! \apply_filters( 'woomp_payuni_v3_enqueue_checkout_scripts', self::has_enabled_v3_gateway() ) ) {
+			return;
+		}
+
 		$setting = SettingDTO::instance();
 
 		// 載入 CSS 樣式
@@ -165,6 +170,29 @@ final class Bootstrap
 				'ERROR_MAPPER'        => HttpClient::$error_mapper
 			]
 		);
+	}
+
+	/**
+	 * 是否有任何 V3 閘道在 WooCommerce 付款設定中啟用（issue #152）
+	 *
+	 * 看已註冊閘道的 enabled，而不是「可用閘道」：可用閘道會依購物車與金額過濾，
+	 * 換卡頁（購物車是空的）、order-pay 都可能把 V3 濾掉，但這些頁面仍需要 SDK。
+	 *
+	 * @return bool
+	 */
+	private static function has_enabled_v3_gateway(): bool {
+		if ( ! \function_exists( 'WC' ) || ! \WC()->payment_gateways() ) {
+			return false;
+		}
+
+		$gateways = \WC()->payment_gateways()->payment_gateways();
+		foreach ( [ CreditV3::ID, \PAYUNI\Gateways\CreditSubscriptionV3::ID ] as $gateway_id ) {
+			if ( isset( $gateways[ $gateway_id ] ) && 'yes' === $gateways[ $gateway_id ]->enabled ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
