@@ -517,6 +517,14 @@ class Woomp_Setting_Invoice extends WC_Settings_Page {
 							'desc_tip' => false,
 							'id'       => 'wc_settings_tab_donate_org',
 						],
+						// 立吉富電子發票實際顯示的設定頁是這裡（WC_Settings_Tab_PayNow_EInvoice 沒有被載入），選項 ID 兩邊相同（issue #159）。
+						'minimal_buyer_data'      => [
+							'name'    => '只傳開立發票必要欄位',
+							'type'    => 'checkbox',
+							'default' => 'no',
+							'desc'    => '開啟後不把買家電話、地址傳給 PayNow，只傳品項、金額、載具／統編、買受人名稱與 Email。',
+							'id'      => 'wc_settings_tab_paynow_einvoice_minimal_buyer_data',
+						],
 						'section_end'             => [
 							'type' => 'sectionend',
 							'id'   => 'wc_settings_tab_demo_section_end',

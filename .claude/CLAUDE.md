@@ -119,6 +119,8 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 
 外掛不寄紙本發票，`Paynow_Einvoice::get_buyer_addr()` 預設回傳空字串（issue #150；以前送 `BRING` + 帳單地址，只是讓 PayNow 多存一份個資）。需要時用 `paynow_ei_send_buyer_address` filter 回 true 恢復。每列明細送出前經 `paynow_ei_invoice_data` filter（`$data, $order, $order_item`，值不含 `'` 前綴）；PayNow 的 csvStr **依位置解析**，`format_invoice_row()` 固定 17 欄的順序，filter 移除的欄位送空值、多加的忽略，逗號／換行換成空白。測試見 `PaynowEinvoiceBuyerDataTest`（攔 `pre_http_request` 解 csvStr）。
 
+設定「只傳開立發票必要欄位」（`wc_settings_tab_paynow_einvoice_minimal_buyer_data`，預設關閉，issue #159）開啟時，`buyer_phone`、`buyer_add` 在 filter 之後一律清空，優先於上面兩個 filter；判斷用 `Paynow_Einvoice::is_minimal_buyer_data()`。**站主實際看到的設定頁是 `Woomp_Setting_Invoice` 的「立吉富」區段**，`WC_Settings_Tab_PayNow_EInvoice`（`woocommerce_get_settings_pages` 那行被註解掉）沒有被載入，只改它站主看不到；兩邊選項 ID 相同，新增設定兩邊都要加。
+
 ### 結帳驗證不可依賴動態 `required`
 
 `WC_Checkout::get_checkout_fields()` 會快取欄位，只要有其他外掛在 `woocommerce_checkout_init`（早於 `woocommerce_checkout_process`）讀過欄位，之後在 filter 裡依 `did_action('woocommerce_checkout_process')` 動態改 `required` 就不會生效；另外，沒勾「運送到不同地址」時，WC 會略過整組 shipping 欄位的驗證（issue #136）。因此：

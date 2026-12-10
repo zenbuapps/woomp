@@ -159,6 +159,13 @@ class WC_Settings_Tab_PayNow_EInvoice extends WC_Settings_Page {
 						'desc_tip' => true,
 						'id'       => 'wc_settings_tab_donate_org',
 					],
+					'minimal_buyer_data'      => [
+						'name'    => '只傳開立發票必要欄位',
+						'type'    => 'checkbox',
+						'default' => 'no',
+						'desc'    => '開啟後不把買家電話、地址傳給 PayNow，只傳品項、金額、載具／統編、買受人名稱與 Email。',
+						'id'      => 'wc_settings_tab_paynow_einvoice_minimal_buyer_data',
+					],
 					'section_end'             => [
 						'type' => 'sectionend',
 						'id'   => 'wc_settings_tab_demo_section_end',
