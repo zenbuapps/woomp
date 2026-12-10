@@ -10,7 +10,8 @@
  *
  * 短期修正（issue 建議 2）：
  * - 這頁不列出 V3（woocommerce_available_payment_gateways）。
- * - 直接 POST（WC 在 wp_loaded 處理，判斷不出頁面）時，default 分支回 failure + notice，不建訂單、不 new Request。
+ * - 直接 POST：WC 的 add_payment_method_action() 掛在 `wp`，V3 已不在可用閘道，表單送出被略過。
+ * - 縱深防禦：直接呼叫 add_payment_method() 時，default 分支回 failure + notice，不建訂單、不 new Request。
  * - V1 閘道行為不變。
  *
  * 執行指令：
@@ -208,8 +209,8 @@ final class PayuniV3AddPaymentMethodTest extends WP_UnitTestCase {
 	/**
 	 * V3 直接呼叫 add_payment_method()：失敗並提示，不建 5 元訂單、不呼叫 PayUni
 	 *
-	 * WC 的 add_payment_method_action() 在 wp_loaded 處理 POST，此時判斷不出頁面，V3 仍在可用閘道，
-	 * 會直接呼叫 add_payment_method()。修正前在這裡 fatal（get_mer_id() on string）。
+	 * 正常送出已由頁面過濾擋下（見下一個測試）；這裡是縱深防禦，涵蓋其他直接呼叫 add_payment_method() 的路徑。
+	 * 修正前在這裡 fatal（get_mer_id() on string）。
 	 *
 	 * @dataProvider provide_v3_ids
 	 * @group security
@@ -236,6 +237,53 @@ final class PayuniV3AddPaymentMethodTest extends WP_UnitTestCase {
 		$errors = wc_get_notices( 'error' );
 		$this->assertCount( 1, $errors );
 		$this->assertStringContainsString( '更改付款', (string) ( $errors[0]['notice'] ?? '' ), '提示客戶改到訂閱的「更改付款」' );
+	}
+
+	/**
+	 * 走 WC 真正的表單處理（WC_Form_Handler::add_payment_method_action，掛在 `wp`）送出 V3：被略過
+	 *
+	 * 這時已判斷得出是新增付款方式頁，V3 不在可用閘道，WC 不會呼叫 add_payment_method()：
+	 * 不建訂單、不呼叫 PayUni、不導向。
+	 *
+	 * @dataProvider provide_v3_ids
+	 * @group security
+	 *
+	 * @param string $gateway_id V3 閘道 ID
+	 */
+	public function test_表單送出V3被WC略過( string $gateway_id ): void {
+		$this->assertSame( 20, has_action( 'wp', [ 'WC_Form_Handler', 'add_payment_method_action' ] ), '前提：WC 在 wp 處理新增付款方式表單' );
+
+		$this->enable_gateways( self::V3_IDS );
+		$user_id = self::factory()->user->create( [ 'role' => 'customer' ] );
+		wp_set_current_user( $user_id );
+		$this->go_to_account_endpoint( 'add-payment-method' );
+		$this->assertTrue( is_add_payment_method_page(), '前提：目前是新增付款方式頁' );
+
+		$_POST    = [
+			'woocommerce_add_payment_method'      => '1',
+			'payment_method'                      => $gateway_id,
+			'woocommerce-add-payment-method-nonce' => wp_create_nonce( 'woocommerce-add-payment-method' ),
+		];
+		$_REQUEST = $_POST;
+
+		// WC 收到 redirect 後會 exit()，先在 wp_redirect 攔下，避免中斷 PHPUnit
+		$redirect = static function ( $location ) {
+			throw new \RuntimeException( 'redirect: ' . $location );
+		};
+		add_filter( 'wp_redirect', $redirect );
+		$orders_before = $this->count_orders();
+
+		try {
+			\WC_Form_Handler::add_payment_method_action();
+		} finally {
+			remove_filter( 'wp_redirect', $redirect );
+			while ( ob_get_level() > 1 ) {
+				ob_end_clean();
+			}
+		}
+
+		$this->assertSame( $orders_before, $this->count_orders(), '不可建立訂單' );
+		$this->assertCount( 0, $this->requests, '不可呼叫 PayUni' );
 	}
 
 	/**

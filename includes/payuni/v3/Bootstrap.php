@@ -354,7 +354,9 @@ final class Bootstrap
 	 * is_add_payment_method_page() 也涵蓋「付款方式」列表頁：已存的卡片清單不看可用閘道，照常顯示；
 	 * 站上只有 V3 時，列表頁不會出現「新增付款方式」按鈕。
 	 *
-	 * 直接 POST 時（WC 在 wp_loaded 處理，此時還判斷不出頁面）由 AbstractGateway::add_payment_method() 擋下。
+	 * WC 的 add_payment_method_action() 掛在 `wp`，那時已判斷得出頁面：送出 V3 會因為不在可用閘道而被略過，
+	 * 不會呼叫 add_payment_method()。其他直接呼叫 add_payment_method() 的路徑（例如有外掛移除這個 filter）
+	 * 由 AbstractGateway::add_payment_method() 的 default 分支擋下。
 	 *
 	 * @param mixed $gateways 可用的付款閘道
 	 *
