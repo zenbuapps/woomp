@@ -48,6 +48,7 @@
 			<file>integration/LinepayCallbackHardeningTest.php</file>
 			<file>integration/OrderMetaTest.php</file>
 			<file>integration/SubscriptionV3GatewayTest.php</file>
+			<file>integration/PayuniV3AddPaymentMethodTest.php</file>
 		</testsuite>
 		<!-- PayUni V3 定期定額 -->
 		<testsuite name="subscription">

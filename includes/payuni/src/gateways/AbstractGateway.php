@@ -590,8 +590,13 @@ if( class_exists( 'WC_Payment_Gateway' ) ) {
                     $class = new Credit();
                     break;
                 default:
-                    $class = '';
-                    break;
+                    // V3（UNi Embed）等沒有「新增付款方式」綁卡流程的閘道（issue #157）：直接失敗。
+                    // 不可建立 5 元訂單，也不可 new Request( '' )（build_hash_request() 會對字串呼叫 get_mer_id() 而 fatal）。
+                    \wc_add_notice( '此付款方式目前無法在這裡新增信用卡。定期定額訂閱請到「我的帳號 → 訂閱 → 更改付款」更換信用卡。', 'error' );
+                    return [
+                        'result'   => 'failure',
+                        'redirect' => \wc_get_endpoint_url( 'payment-methods', '', \wc_get_page_permalink( 'myaccount' ) ),
+                    ];
             }
             
             $request = new Request( $class );

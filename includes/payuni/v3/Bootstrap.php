@@ -45,6 +45,9 @@ final class Bootstrap
 		\add_action('woocommerce_checkout_order_processed', [__CLASS__, 'save_payuni_card_hash'], 10, 3);
 		\add_filter('woocommerce_checkout_fields', [OrderUtils::class, 'extend_checkout_field']);
 
+		// 我的帳號「新增付款方式」：V3 尚未實作這頁的綁卡流程，先不列出（issue #157）
+		\add_filter( 'woocommerce_available_payment_gateways', [ __CLASS__, 'hide_v3_on_add_payment_method_page' ] );
+
 		// 交易回調通知
 		\add_action('woocommerce_api_payuni_notify', [__CLASS__, 'handle_notify']);
 
@@ -338,5 +341,32 @@ final class Bootstrap
 			\do_action('woomp_payuni_log', 'error', '處理回調通知失敗: ' . $e->getMessage(), []);
 			\wp_send_json_error($e->getMessage());
 		}
+	}
+
+	/**
+	 * 「新增付款方式」頁不列出 V3 閘道（issue #157）
+	 *
+	 * V3 兩個閘道都宣告 tokenization，WooCommerce 會把它們列在 /my-account/add-payment-method/，
+	 * 但 V3 沒有這頁的綁卡流程：UNi Embed 不會載入（卡號欄位出不來），
+	 * 送出後落到只認 V1 的 AbstractGateway::add_payment_method()。
+	 * 訂閱換卡請走「我的帳號 → 訂閱 → 更改付款」。V1 閘道不受影響。
+	 *
+	 * is_add_payment_method_page() 也涵蓋「付款方式」列表頁：已存的卡片清單不看可用閘道，照常顯示；
+	 * 站上只有 V3 時，列表頁不會出現「新增付款方式」按鈕。
+	 *
+	 * 直接 POST 時（WC 在 wp_loaded 處理，此時還判斷不出頁面）由 AbstractGateway::add_payment_method() 擋下。
+	 *
+	 * @param mixed $gateways 可用的付款閘道
+	 *
+	 * @return mixed
+	 */
+	public static function hide_v3_on_add_payment_method_page( $gateways ) {
+		if ( ! \is_array( $gateways ) || ! \function_exists( 'is_add_payment_method_page' ) || ! \is_add_payment_method_page() ) {
+			return $gateways;
+		}
+
+		unset( $gateways[ CreditV3::ID ], $gateways[ \PAYUNI\Gateways\CreditSubscriptionV3::ID ] );
+
+		return $gateways;
 	}
 }
