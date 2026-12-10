@@ -187,6 +187,95 @@ final class PayuniV3CheckoutScriptsTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * order-pay 補付含訂閱的待付款訂單（issue #173）：走 order-pay 前端流程、強制約定信用卡
+	 *
+	 * @group happy
+	 */
+	public function test_order_pay訂閱訂單走order_pay流程(): void {
+		$this->set_gateways( [ self::SUB_V3 => 'yes' ] );
+		$order = $this->create_order_with_product_type( 'subscription' );
+		$this->enter_plain_order_pay( $order );
+		$this->assertTrue( is_wc_endpoint_url( 'order-pay' ), '前提：order-pay endpoint' );
+		$this->assertSame(
+			$order->get_id(),
+			\J7\Payuni\Domains\Subscription\SubscriptionBootstrap::get_order_pay_subscription_order()?->get_id(),
+			'前提：order-pay 的訂單含訂閱'
+		);
+
+		\J7\Payuni\Bootstrap::enqueue_checkout_scripts();
+
+		$this->assert_loaded();
+		$data = (string) wp_scripts()->get_data( 'uni-payment-checkout', 'data' );
+		$this->assertStringContainsString( '"PAGE_CONTEXT":"order-pay"', $data );
+		$this->assertStringContainsString( '"USE_TOKEN_TYPE":"3"', $data, '訂閱續扣需要 CreditHash，必須強制約定信用卡' );
+	}
+
+	/**
+	 * order-pay 付一般訂單：維持一般結帳參數（不改變既有行為）
+	 *
+	 * @group edge
+	 */
+	public function test_order_pay一般訂單維持checkout參數(): void {
+		$this->set_gateways( [ self::CREDIT_V3 => 'yes', self::SUB_V3 => 'yes' ] );
+		$order = $this->create_order_with_product_type( 'simple' );
+		$this->enter_plain_order_pay( $order );
+
+		\J7\Payuni\Bootstrap::enqueue_checkout_scripts();
+
+		$data = (string) wp_scripts()->get_data( 'uni-payment-checkout', 'data' );
+		$this->assertStringContainsString( '"PAGE_CONTEXT":"checkout"', $data );
+		$this->assertStringContainsString( '"USE_TOKEN_TYPE":"2"', $data );
+	}
+
+	/**
+	 * 進入 order-pay（非換卡）情境；tearDown 會還原 query var、$_GET 與換卡旗標
+	 *
+	 * @param \WC_Order $order 付款的訂單
+	 *
+	 * @return void
+	 */
+	private function enter_plain_order_pay( \WC_Order $order ): void {
+		$GLOBALS['wp']->query_vars['order-pay'] = (string) $order->get_id();
+		unset( $_GET['change_payment_method'] );
+		if ( class_exists( 'WC_Subscriptions_Change_Payment_Gateway' ) ) {
+			\WC_Subscriptions_Change_Payment_Gateway::$is_request_to_change_payment = false;
+		}
+	}
+
+	/**
+	 * 建立含指定商品類型品項的待付款訂單
+	 *
+	 * @param string $type 'simple' 或 'subscription'（以 product_type 分類設定，不依賴 WCS 的商品類別）
+	 *
+	 * @return \WC_Order
+	 */
+	private function create_order_with_product_type( string $type ): \WC_Order {
+		$product = new \WC_Product_Simple();
+		$product->set_name( 'issue-173-' . $type );
+		$product->set_regular_price( '100' );
+		$product->save();
+		if ( 'simple' !== $type ) {
+			wp_set_object_terms( $product->get_id(), $type, 'product_type' );
+			\WC_Cache_Helper::invalidate_cache_group( 'product_' . $product->get_id() );
+			wp_cache_delete( 'woocommerce_product_type_' . $product->get_id(), 'products' );
+		}
+		$this->assertSame( $type, \WC_Product_Factory::get_product_type( $product->get_id() ), "前提：商品類型為 {$type}" );
+
+		$order = wc_create_order();
+		$item  = new \WC_Order_Item_Product();
+		$item->set_product_id( $product->get_id() );
+		$item->set_name( 'issue-173' );
+		$item->set_quantity( 1 );
+		$item->set_total( '100' );
+		$order->add_item( $item );
+		$order->set_total( 100 );
+		$order->set_status( 'pending' );
+		$order->save();
+
+		return $order;
+	}
+
+	/**
 	 * 不是結帳頁：維持原本不載入
 	 *
 	 * @group edge

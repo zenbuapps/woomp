@@ -103,7 +103,7 @@ class PayUniService {
     /** @type {boolean} SDK 是否處於 token 卡號模式（CardNo/CardExp 已由 useTokenType 設為有效，不應被 SDK 後續事件覆寫） */
     #sdkTokenCardActive = false;
 
-    /** @type {boolean} 換卡頁（order-pay）送出鎖：原生送出後頁面會離開，鎖不解開以防連點重複綁卡 */
+    /** @type {boolean} order-pay 送出鎖：原生送出後頁面會離開，鎖不解開以防連點重複綁卡 */
     #isOrderPaySubmitting = false;
 
     /**
@@ -126,7 +126,7 @@ class PayUniService {
     }
 
     /**
-     * 是否為訂閱換卡頁（order-pay）
+     * 是否為 order-pay 情境（訂閱換卡頁，或付含訂閱的待付款訂單）
      *
      * @returns {boolean}
      * @private
@@ -450,7 +450,7 @@ class PayUniService {
      * @description 完整的結帳流程：驗證 → 取得交易結果 → 送出訂單 → 執行交易
      */
     async #processCheckout() {
-        // 訂閱換卡頁：不建立新訂單，改走原生送出 form#order_review（WCS 換卡流程）
+        // order-pay（換卡或付含訂閱的待付款訂單）：不建立新訂單，改走原生送出 form#order_review
         if (this.#isOrderPayContext()) {
             await this.#processOrderPay();
             return;
@@ -564,7 +564,7 @@ class PayUniService {
     }
 
     /**
-     * 處理訂閱換卡頁（order-pay）送出
+     * 處理 order-pay 送出（訂閱換卡頁、付含訂閱的待付款訂單）
      *
      * @private
      * @async
@@ -572,6 +572,7 @@ class PayUniService {
      *              WCS 換卡表單的 _wcsnonce、_wp_http_referer、woocommerce_change_payment、payment_method、
      *              update_all_subscriptions_payment_method 都是表單內的欄位，原生送出會一併帶上；
      *              表單沒有 action，會 POST 回目前網址，WCS 需要的 ?change_payment_method=&key= 也保留。
+     *              WC 付款頁（form-pay.php）的 woocommerce_pay、woocommerce-pay-nonce 同樣是表單欄位，POST 回 ?pay_for_order=&key= 由 WC pay_action 處理。
      *              不可呼叫 ApiService.submitCheckout()（wc-ajax checkout 會用購物車建立新訂單）。
      */
     async #processOrderPay() {
@@ -614,13 +615,13 @@ class PayUniService {
         this.#setOrderPaySubmitting(true);
 
         try {
-            // 換卡一律強制約定信用卡：必須與後端 token_get 的 UseTokenType 一致，PayUni 才會回 CreditHash
+            // order-pay 一律強制約定信用卡：必須與後端 token_get 的 UseTokenType 一致，PayUni 才會回 CreditHash
             const config = {
                 ...this.#prepareTradeConfig(),
                 useTokenType: params.USE_TOKEN_TYPE || TOKEN_TYPE.FORCE_AGREED_CARD
             };
             const tradeResult = await this.#payuniSDK.getTradeResult(config);
-            console.log('[PayUni] 換卡 - 取得 SDK 交易結果:', tradeResult);
+            console.log('[PayUni] order-pay - 取得 SDK 交易結果:', tradeResult);
 
             this.#upsertHiddenInput(form, 'sdk_token_tmp', params.SDK_TOKEN);
             this.#preserveSubmitButtonValue(form);
@@ -630,7 +631,7 @@ class PayUniService {
             HTMLFormElement.prototype.submit.call(form);
             // 頁面即將離開，不解鎖
         } catch (error) {
-            console.error('[PayUni] 換卡流程錯誤:', error);
+            console.error('[PayUni] order-pay 流程錯誤:', error);
             this.#setOrderPaySubmitting(false);
             this.#uiHelper.showError(this.#getErrorMessage(error?.message) || '信用卡資訊處理失敗');
         }
