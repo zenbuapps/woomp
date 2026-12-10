@@ -120,6 +120,7 @@ final class Woomp {
 		require_once plugin_dir_path( __DIR__ ) . 'admin/class-woomp-admin.php';
 		require_once plugin_dir_path( __DIR__ ) . 'admin/class-woomp-product.php';
 		require_once plugin_dir_path( __DIR__ ) . 'admin/class-woomp-order.php';
+		require_once plugin_dir_path( __DIR__ ) . 'includes/class-woomp-barcode.php';
 		require_once plugin_dir_path( __DIR__ ) . 'admin/class-woomp-email.php';
 		require_once plugin_dir_path( __DIR__ ) . 'admin/class-woomp-payment-cod-clone.php';
 		require_once plugin_dir_path( __DIR__ ) . 'admin/class-woomp-shipping-flat-rate.php';
