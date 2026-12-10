@@ -119,6 +119,10 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 
 外掛不寄紙本發票，`Paynow_Einvoice::get_buyer_addr()` 預設回傳空字串（issue #150；以前送 `BRING` + 帳單地址，只是讓 PayNow 多存一份個資）。需要時用 `paynow_ei_send_buyer_address` filter 回 true 恢復。每列明細送出前經 `paynow_ei_invoice_data` filter（`$data, $order, $order_item`，值不含 `'` 前綴）；PayNow 的 csvStr **依位置解析**，`format_invoice_row()` 固定 17 欄的順序，filter 移除的欄位送空值、多加的忽略，逗號／換行換成空白。測試見 `PaynowEinvoiceBuyerDataTest`（攔 `pre_http_request` 解 csvStr）。
 
+### 綠界超商條碼信件用 Code 39 圖片
+
+`customer_on_hold_order` 信件（`WooMP_Email`）的超商條碼由 `Woomp_Barcode`（`includes/class-woomp-barcode.php`）以 GD 產生 PNG（issue #162；以前用 Google 網路字型，多數信箱不載入，只剩文字）。圖片網址是 `/wc-api/woomp_barcode/?code=&sig=`，`sig` 是以 `wp_salt('auth')` 算的 HMAC 前 32 碼，簽章不符一律 403，不能拿來產生任意條碼。內容為 `*號碼*`（起訖字元由外掛加，中間沒有空白），白底黑線，左右各留 10 個窄線寬的靜區，以 2 倍解析度輸出、信件中以一半寬度顯示。主機沒有 GD，或 `woomp_barcode_image_supported` filter 回 false 時，信件只顯示文字號碼。圖片下方一律保留文字號碼與訂單頁連結。更換 AUTH 金鑰後，舊信件的圖片會變成 403，只剩文字號碼與連結。訂單頁樣板 `order-ecpay-payment-info-barcode.php` 沒有改。測試見 `EcpayBarcodeEmailTest`（自備 Code 39 對照表解碼 PNG）。
+
 ### 結帳驗證不可依賴動態 `required`
 
 `WC_Checkout::get_checkout_fields()` 會快取欄位，只要有其他外掛在 `woocommerce_checkout_init`（早於 `woocommerce_checkout_process`）讀過欄位，之後在 filter 裡依 `did_action('woocommerce_checkout_process')` 動態改 `required` 就不會生效；另外，沒勾「運送到不同地址」時，WC 會略過整組 shipping 欄位的驗證（issue #136）。因此：
