@@ -892,11 +892,23 @@ class Paynow_Einvoice {
 	 * @return string
 	 */
 	private function get_buyer_addr( $order ) {
-		if ( ! $order || ! \apply_filters( 'paynow_ei_send_buyer_address', false, $order ) ) {
+		if ( ! $order || self::is_minimal_buyer_data() || ! \apply_filters( 'paynow_ei_send_buyer_address', false, $order ) ) {
 			return '';
 		}
 		// BRING 前綴：保留地址資訊但不寄送紙本發票。
 		return 'BRING' . $order->get_billing_state() . $order->get_billing_city() . $order->get_billing_address_1() . $order->get_billing_address_2();
+	}
+
+	/**
+	 * 是否只傳開立發票必要欄位（不傳買家電話、地址）
+	 *
+	 * 開立電子發票用不到電話與地址：通知走 Email，載具／統編另有欄位。
+	 * 預設關閉以維持既有站台行為，由站台在 PayNow 電子發票設定開啟。
+	 *
+	 * @return bool
+	 */
+	public static function is_minimal_buyer_data(): bool {
+		return 'yes' === \get_option( 'wc_settings_tab_paynow_einvoice_minimal_buyer_data', 'no' );
 	}
 
 	/**
@@ -923,6 +935,12 @@ class Paynow_Einvoice {
 		$filtered = \apply_filters( 'paynow_ei_invoice_data', $row, $order, $order_item );
 		if ( ! is_array( $filtered ) ) {
 			$filtered = $row;
+		}
+
+		// 只傳必要欄位時，filter 之後再清一次，確保電話、地址不會被送出。
+		if ( self::is_minimal_buyer_data() ) {
+			$filtered['buyer_phone'] = '';
+			$filtered['buyer_add']   = '';
 		}
 
 		$formatted = [];

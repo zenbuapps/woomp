@@ -34,6 +34,7 @@ final class PaynowEinvoiceBuyerDataTest extends WP_UnitTestCase {
 		remove_filter( 'pre_http_request', [ $this, 'capture_request' ], 10 );
 		remove_all_filters( 'paynow_ei_send_buyer_address' );
 		remove_all_filters( 'paynow_ei_invoice_data' );
+		delete_option( 'wc_settings_tab_paynow_einvoice_minimal_buyer_data' );
 		parent::tear_down();
 	}
 
@@ -152,5 +153,79 @@ final class PaynowEinvoiceBuyerDataTest extends WP_UnitTestCase {
 		$this->assertSame( 'a b@example.com', $row[5] );
 		$this->assertSame( '測試商品', $row[10], 'Description 仍在原位置' );
 		$this->assertStringNotContainsString( 'ignored', (string) $this->csv );
+	}
+	public function test_phone_is_sent_when_minimal_setting_is_off(): void {
+		$row = $this->issue_and_get_row( $this->create_order() );
+
+		$this->assertSame( '0912345678', $row[4], '預設維持現狀，仍送電話' );
+	}
+
+	public function test_minimal_setting_blanks_phone_and_keeps_required_fields(): void {
+		update_option( 'wc_settings_tab_paynow_einvoice_minimal_buyer_data', 'yes' );
+
+		$row = $this->issue_and_get_row( $this->create_order() );
+
+		$this->assertSame( '', $row[3], 'buyer_add 不送' );
+		$this->assertSame( '', $row[4], 'buyer_phone 不送' );
+		$this->assertSame( 'buyer@example.com', $row[5], 'Email 仍要送' );
+		$this->assertSame( '測試商品', $row[10], '品項仍在原位置' );
+		$this->assertSame( '100', $row[13], '金額仍要送' );
+		$this->assertStringNotContainsString( '0912345678', (string) $this->csv );
+	}
+
+	public function test_minimal_setting_overrides_filters_that_add_phone_or_address(): void {
+		update_option( 'wc_settings_tab_paynow_einvoice_minimal_buyer_data', 'yes' );
+		add_filter( 'paynow_ei_send_buyer_address', '__return_true' );
+		add_filter(
+			'paynow_ei_invoice_data',
+			static function ( $data ) {
+				$data['buyer_phone'] = '0900000000';
+				$data['buyer_add']   = '台北市';
+				return $data;
+			}
+		);
+
+		$row = $this->issue_and_get_row( $this->create_order() );
+
+		$this->assertSame( '', $row[3] );
+		$this->assertSame( '', $row[4] );
+		$this->assertStringNotContainsString( '重慶南路', (string) $this->csv );
+	}
+
+	public function test_minimal_setting_keeps_ubn_for_b2b(): void {
+		update_option( 'wc_settings_tab_paynow_einvoice_minimal_buyer_data', 'yes' );
+		$order = $this->create_order( 'b2b' );
+		$order->update_meta_data( '_paynow_ei_ubn', '12345678' );
+		$order->update_meta_data( '_paynow_ei_buyer_name', '測試公司' );
+		$order->save();
+
+		$row = $this->issue_and_get_row( $order );
+
+		$this->assertSame( '12345678', $row[1] );
+		$this->assertSame( '', $row[4] );
+	}
+
+	/**
+	 * 站主看得到的設定頁（WooCommerce → 設定 → 電子發票設定 → 立吉富）要有這個勾選項，且預設關閉。
+	 *
+	 * 實際載入的是 Woomp_Setting_Invoice；WC_Settings_Tab_PayNow_EInvoice 沒有被載入，只加在那裡站主看不到。
+	 */
+	public function test_minimal_setting_is_on_loaded_settings_page(): void {
+		if ( ! class_exists( 'WC_Settings_Page' ) ) {
+			include_once WC_ABSPATH . 'includes/admin/settings/class-wc-settings-page.php';
+		}
+		if ( ! class_exists( 'Woomp_Setting_Invoice' ) ) {
+			include WOOMP_PLUGIN_DIR . 'admin/settings/class-woomp-setting-invoice.php';
+		}
+
+		$settings = ( new Woomp_Setting_Invoice() )->get_settings( 'paynow' );
+		$ids      = array_values( array_filter( array_column( $settings, 'id' ) ) );
+		$field    = $settings['minimal_buyer_data'] ?? [];
+
+		$this->assertSame( 'wc_settings_tab_paynow_einvoice_minimal_buyer_data', $field['id'] ?? '' );
+		$this->assertSame( 'checkbox', $field['type'] ?? '' );
+		$this->assertSame( 'no', $field['default'] ?? '' );
+		$this->assertSame( 'wc_settings_tab_demo_section_end', end( $ids ), '勾選項要在區段結束之前' );
+		$this->assertFalse( Paynow_Einvoice::is_minimal_buyer_data(), '沒設定時視為關閉' );
 	}
 }
