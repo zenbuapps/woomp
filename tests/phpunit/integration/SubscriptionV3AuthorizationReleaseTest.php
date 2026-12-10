@@ -12,7 +12,8 @@
  * - R3 冪等：同一 TradeNo 不可退兩次；已取消／已退款的交易不再呼叫 API；同時執行只有一個會動作。
  * - R4 安全：查到的金額不是 5 元就不自動處理（排程參數只有 TradeNo，不可退錯交易）。
  * - R5 結果寫訂閱／訂單備註與 log；log 要有解密後的 PayUni 訊息。
- * - R6 請款處理中、結果不明 → 重排程，不盲目重送退款。
+ * - R6 請款處理中（CloseStatus=1/7）仍先取消授權，回「已請款」改退款；都不成立或結果不明 → 重排程，不盲目重送退款。
+ *   重試退避到每天一次、總共涵蓋數天（issue #163：正式站 CloseStatus=1 停留超過 42 分鐘，3 筆全部轉人工）。
  *
  * 執行指令：
  * docker exec <woomp-tests-cli> sh -c 'cd /var/www/html/wp-content/plugins/woomp && WP_TESTS_DIR=/wordpress-phpunit php vendor/bin/phpunit --configuration tests/phpunit/phpunit.xml.dist --no-coverage --testdox --filter SubscriptionV3AuthorizationRelease'
@@ -379,37 +380,182 @@ final class SubscriptionV3AuthorizationReleaseTest extends WP_UnitTestCase {
 	// ──────────────────────────────────────────────
 
 	/**
-	 * R6：請款申請中／處理中 → 取消與退款都不可行，重排程
+	 * R6（issue #163）：請款申請中（CloseStatus=1）仍先取消授權；正式站 #147 以前就是這樣取消成功的
 	 *
-	 * @group edge
+	 * @group happy
+	 * @dataProvider provide_capture_pending_statuses
+	 *
+	 * @param string $close_status CloseStatus
 	 */
-	public function test_R6_請款處理中時重排程(): void {
-		$this->responders['trade/query'] = fn() => $this->query_result( [ 'CloseStatus' => '7' ] );
-		$this->schedule( 0 );
+	public function test_R6_請款處理中仍先取消授權( string $close_status ): void {
+		$order                           = $this->create_order();
+		$this->responders['trade/query'] = fn() => $this->query_result( [ 'CloseStatus' => $close_status ] );
+		$this->schedule( $order->get_id() );
 
-		$this->assertSame( 'retry', $this->run_release() );
-		$this->assertSame( 0, $this->count_calls( 'trade/cancel' ) );
-		$this->assertSame( 0, $this->count_calls( 'trade/close' ) );
-		$this->assertTrue( $this->has_scheduled_retry() );
+		$this->assertSame( 'cancelled', $this->run_release() );
+		$this->assertSame( 1, $this->count_calls( 'trade/cancel' ), "CloseStatus={$close_status} 要先嘗試取消授權" );
+		$this->assertSame( 0, $this->count_calls( 'trade/close' ), '取消成功就不可退款' );
+		$this->assertNoteContains( $order, '已取消' );
+		$this->assertNoteContains( $order, "CloseStatus={$close_status}" );
 	}
 
 	/**
-	 * R6：重試達上限 → 停止並要求人工處理
+	 * 請款申請中／處理中的 CloseStatus
+	 *
+	 * @return array<string, array{0: string}>
+	 */
+	public function provide_capture_pending_statuses(): array {
+		return [
+			'請款申請中' => [ '1' ],
+			'請款處理中' => [ '7' ],
+		];
+	}
+
+	/**
+	 * R6（issue #163）：CloseStatus=1 取消回「已請款」→ 改走退款 5 元
+	 *
+	 * @group happy
+	 */
+	public function test_R6_請款處理中取消回已請款時改走退款(): void {
+		$order                            = $this->create_order();
+		$this->responders['trade/query']  = fn() => $this->query_result( [ 'CloseStatus' => '1' ] );
+		$this->responders['trade/cancel'] = fn() => $this->captured_error();
+		$this->schedule( $order->get_id() );
+
+		$this->assertSame( 'refunded', $this->run_release() );
+		$this->assertSame( 1, $this->count_calls( 'trade/cancel' ) );
+		$this->assertSame( 1, $this->count_calls( 'trade/close' ) );
+		$this->assertSame( 5, (int) ( $this->calls( 'trade/close' )[0]['params']['TradeAmt'] ?? 0 ), '只退 5 元' );
+		$this->assertNoteContains( $order, '退款' );
+	}
+
+	/**
+	 * R6（issue #163）：CloseStatus=1 取消與退款都不成立 → 重試；隔天請款完成（CloseStatus=2）後自動退款
+	 *
+	 * 重現 opop.tw 45708：請款完成的時間遠超過舊的 42 分鐘重試視窗。
 	 *
 	 * @group edge
 	 */
-	public function test_R6_重試達上限後轉人工(): void {
-		$order                           = $this->create_order();
-		$this->responders['trade/query'] = fn() => $this->query_result( [ 'CloseStatus' => '7' ] );
+	public function test_R6_請款處理中都不成立時重試且請款完成後自動退款(): void {
+		$order                            = $this->create_order();
+		$this->responders['trade/query']  = fn() => $this->query_result( [ 'CloseStatus' => '1' ] );
+		$this->responders['trade/cancel'] = fn() => $this->captured_error();
+		$this->responders['trade/close']  = fn() => $this->close_rejected();
 		$this->schedule( $order->get_id() );
 
-		$outcome = '';
-		for ( $i = 0; $i < 10 && 'manual' !== $outcome; $i++ ) {
-			$outcome = $this->run_release();
+		// 前 6 次（約 12 小時內）都還在請款申請中：取消回已請款、退款被拒 → 重試
+		for ( $i = 1; $i <= 6; $i++ ) {
+			$this->assertSame( 'retry', $this->run_release(), "第 {$i} 次要重試，不可轉人工" );
+		}
+		$this->assertSame( 6, $this->count_calls( 'trade/cancel' ), '每次都要先試取消授權' );
+		$this->assertSame( 6, $this->count_calls( 'trade/close' ), '退款被明確拒絕＝沒退成，下次可再試' );
+		$this->assertTrue( $this->has_scheduled_retry() );
+
+		// 隔天請款完成
+		$this->responders['trade/query'] = fn() => $this->query_result( [ 'CloseStatus' => '2' ] );
+		$this->responders['trade/close'] = fn() => $this->ok( [ 'Message' => '退款成功' ] );
+
+		$this->assertSame( 'refunded', $this->run_release() );
+		$this->assertSame( 6, $this->count_calls( 'trade/cancel' ), '已請款不可再呼叫取消授權' );
+		$this->assertSame( 7, $this->count_calls( 'trade/close' ) );
+		$this->assertNoteContains( $order, '已改為退款 5 元' );
+	}
+
+	/**
+	 * R6：取消失敗但不是「已請款」→ 不可退款，重排程
+	 *
+	 * @group error
+	 */
+	public function test_R6_請款處理中取消失敗且非已請款時重排程(): void {
+		$this->responders['trade/query']  = fn() => $this->query_result( [ 'CloseStatus' => '7' ] );
+		$this->responders['trade/cancel'] = fn() => $this->cancel_rejected();
+		$this->schedule( 0 );
+
+		$this->assertSame( 'retry', $this->run_release() );
+		$this->assertSame( 1, $this->count_calls( 'trade/cancel' ) );
+		$this->assertSame( 0, $this->count_calls( 'trade/close' ), '沒有確認已請款不可退款' );
+		$this->assertTrue( $this->has_scheduled_retry() );
+		$this->assertLogContains( 'CloseStatus=7' );
+	}
+
+	/**
+	 * R6（issue #163）：重試退避到每天一次，總共涵蓋數天；用完才轉人工
+	 *
+	 * @group edge
+	 */
+	public function test_R6_重試間隔逐步拉長並涵蓋數天(): void {
+		if ( ! function_exists( 'as_get_scheduled_actions' ) ) {
+			$this->markTestSkipped( '需要 Action Scheduler 才能讀排程時間' );
 		}
 
-		$this->assertSame( 'manual', $outcome, '重試有上限' );
+		$order                            = $this->create_order();
+		$this->responders['trade/query']  = fn() => $this->query_result( [ 'CloseStatus' => '1' ] );
+		$this->responders['trade/cancel'] = fn() => $this->cancel_rejected();
+		$this->schedule( $order->get_id() );
+
+		$delays = [];
+		$runs   = 0;
+		$out    = '';
+		while ( 'manual' !== $out && $runs < 30 ) {
+			as_unschedule_all_actions( self::HOOK );
+			$before = time();
+			$out    = $this->run_release();
+			++$runs;
+			if ( 'retry' === $out ) {
+				$delays[] = $this->latest_scheduled_time() - $before;
+			}
+		}
+
+		$this->assertSame( 'manual', $out, '重試有上限' );
+		$this->assertSame( 10, $runs, '總共執行 10 次' );
+		$this->assertCount( 9, $delays );
+		for ( $i = 1; $i < count( $delays ); $i++ ) {
+			$this->assertGreaterThanOrEqual( $delays[ $i - 1 ] - 2, $delays[ $i ], '間隔不可縮短' );
+		}
+		$this->assertLessThanOrEqual( 15 * MINUTE_IN_SECONDS, $delays[0], '第一次重試要快（10 分鐘左右）' );
+		$this->assertGreaterThanOrEqual( DAY_IN_SECONDS - 5, max( $delays ), '要退避到至少隔天' );
+		$this->assertGreaterThanOrEqual( 3 * DAY_IN_SECONDS, array_sum( $delays ), '總共要涵蓋數天' );
+		$this->assertSame( 0, $this->count_scheduled(), '轉人工後不可再排程' );
 		$this->assertNoteContains( $order, 'PayUni 後台' );
+		$this->assertTrue( $this->has_log( 'error' ), '轉人工要寫 error log' );
+	}
+
+	/**
+	 * R6：升級前已在重試中的狀態（舊上限 5 次）沿用新的退避，不會在第 5 次就轉人工
+	 *
+	 * @group edge
+	 */
+	public function test_R6_升級前的重試狀態沿用新上限(): void {
+		$this->responders['trade/query']  = fn() => $this->query_result( [ 'CloseStatus' => '1' ] );
+		$this->responders['trade/cancel'] = fn() => $this->cancel_rejected();
+		$this->schedule( 0 );
+		$this->force_state(
+			[
+				'status' => 'retry',
+				'tries'  => 4,
+				'time'   => time() - HOUR_IN_SECONDS,
+			]
+		);
+
+		$this->assertSame( 'retry', $this->run_release(), '第 5 次不再是上限' );
+	}
+
+	/**
+	 * R6：已轉人工（manual）是最終狀態，不會自動補做、也不打 PayUni
+	 *
+	 * @group edge
+	 */
+	public function test_R6_已轉人工的舊單不自動補做(): void {
+		$this->schedule( 0 );
+		$this->force_state(
+			[
+				'status' => 'manual',
+				'tries'  => 5,
+			]
+		);
+
+		$this->assertSame( 'manual', $this->run_release() );
+		$this->assertCount( 0, $this->requests, 'manual 不可再呼叫 PayUni' );
 	}
 
 	// ──────────────────────────────────────────────
@@ -530,6 +676,82 @@ final class SubscriptionV3AuthorizationReleaseTest extends WP_UnitTestCase {
 				'TradeNo' => self::TRADE_NO,
 			],
 		];
+	}
+
+	/**
+	 * 退款被 PayUni 明確拒絕（例如請款尚未完成）
+	 *
+	 * @return array{outer: string, inner: array}
+	 */
+	private function close_rejected(): array {
+		return [
+			'outer' => 'CLOSE03001',
+			'inner' => [
+				'Status'  => 'CLOSE03001',
+				'Message' => '退款失敗，請款尚未完成',
+				'MerID'   => 'TEST_MERCHANT',
+				'TradeNo' => self::TRADE_NO,
+			],
+		];
+	}
+
+	/**
+	 * 取消授權失敗，原因不是「已請款」
+	 *
+	 * @return array{outer: string, inner: array}
+	 */
+	private function cancel_rejected(): array {
+		return [
+			'outer' => 'CANCEL09999',
+			'inner' => [
+				'Status'  => 'CANCEL09999',
+				'Message' => '目前無法取消授權',
+				'MerID'   => 'TEST_MERCHANT',
+				'TradeNo' => self::TRADE_NO,
+			],
+		];
+	}
+
+	/**
+	 * 等待中排程最晚的執行時間
+	 *
+	 * @return int
+	 */
+	private function latest_scheduled_time(): int {
+		$latest = 0;
+		foreach ( $this->pending_actions() as $action ) {
+			$date = $action->get_schedule()->get_date();
+			if ( $date ) {
+				$latest = max( $latest, $date->getTimestamp() );
+			}
+		}
+
+		return $latest;
+	}
+
+	/**
+	 * 等待中的排程數
+	 *
+	 * @return int
+	 */
+	private function count_scheduled(): int {
+		return count( $this->pending_actions() );
+	}
+
+	/**
+	 * 等待中的 Action Scheduler 排程
+	 *
+	 * @return \ActionScheduler_Action[]
+	 */
+	private function pending_actions(): array {
+		return as_get_scheduled_actions(
+			[
+				'hook'     => self::HOOK,
+				'args'     => [ self::TRADE_NO ],
+				'status'   => \ActionScheduler_Store::STATUS_PENDING,
+				'per_page' => -1,
+			]
+		);
 	}
 
 	/**

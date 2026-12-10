@@ -10,7 +10,9 @@
  * 1. `trade/query` 查交易：
  *    - 已取消（TradeStatus=3）或已有退款紀錄（RefundStatus=1/2/8）→ 已釋放，不再動作。
  *    - 已請款（CloseStatus=2）→ 退款 5 元。
- *    - 請款申請中／處理中（CloseStatus=1/7）→ 取消與退款都不成立，稍後重試。
+ *    - 請款申請中／處理中（CloseStatus=1/7）→ 仍先取消授權；回「已請款」改走退款；都不成立才稍後重試。
+ *      正式商店的 CloseStatus=1 可能停留到隔天才變 2（issue #163），#147 以前在同樣狀態直接取消授權是成功的，
+ *      只等不取消會一路等到轉人工。
  *    - 其他（未請款）→ 取消授權；取消回「已請款」（查詢後才被請款）→ 改走退款。
  *    - 查詢失敗 → 直接取消授權，回「已請款」再退款。
  * 2. 安全：查到的金額不是 5 元一律不自動處理（排程只帶 TradeNo，不可誤退正常交易）。
@@ -19,7 +21,8 @@
  *    - 已有結果（cancelled／refunded／released／not_authorized／manual）直接回報，不再呼叫 PayUni。
  *    - 送出退款前先記 `refund_sent`；退款結果不明（逾時、非 JSON）時之後只查詢、不再送第二次退款，
  *      PayUni 明確拒絕（PayuniApiException）才清掉，因為那代表沒有退成。
- * 4. 重試最多 MAX_TRIES 次（間隔 RETRY_DELAY），用完轉人工並寫訂單／訂閱備註。
+ * 4. 重試依 RETRY_DELAYS 退避（10 分鐘逐步拉長到每天一次，總共約 4 天），涵蓋隔天請款完成後改走退款；
+ *    用完轉人工並寫訂單／訂閱備註。`manual` 是最終狀態，之後不會自動補做。
  *
  * 排程參數維持只有 TradeNo（相容升級前已排入的排程），寫備註的對象 ID 存在狀態裡。
  *
@@ -69,18 +72,16 @@ final class AuthorizationRelease {
 	private const INITIAL_DELAY = 120;
 
 	/**
-	 * 重試間隔（秒）
+	 * 未完成時的重試間隔（秒）：第 n 次執行未完成，等 RETRY_DELAYS[n-1] 秒再執行第 n+1 次
 	 *
-	 * @var int
-	 */
-	private const RETRY_DELAY = 600;
-
-	/**
-	 * 最多執行次數
+	 * 以前固定 10 分鐘 × 5 次（約 42 分鐘），正式商店的「請款申請中」撐得比這更久（issue #163）。
+	 * 改為退避：10 分、30 分、1 小時、3 小時、6 小時、12 小時，之後每天一次 × 3，
+	 * 從第一次執行起總共約 3.9 天，涵蓋請款隔天完成後改走退款。
+	 * 最多執行次數 = 間隔數 + 1（見 max_tries()）。
 	 *
-	 * @var int
+	 * @var int[]
 	 */
-	private const MAX_TRIES = 5;
+	private const RETRY_DELAYS = [ 600, 1800, 3600, 10800, 21600, 43200, 86400, 86400, 86400 ];
 
 	/**
 	 * 處理權逾時（秒）：持有者中途死掉時，逾時後可被接手
@@ -160,9 +161,9 @@ final class AuthorizationRelease {
 
 		[ $outcome, $reason ] = self::decide_and_act( $trade_no, $state );
 
-		if ( 'retry' === $outcome && $state['tries'] >= self::MAX_TRIES ) {
+		if ( 'retry' === $outcome && $state['tries'] >= self::max_tries() ) {
 			$outcome = 'manual';
-			$reason  = \sprintf( '已重試 %d 次仍無法完成（%s）', $state['tries'], $reason );
+			$reason  = \sprintf( '已嘗試 %d 次仍無法完成（%s）', $state['tries'], $reason );
 		}
 
 		self::finish( $trade_no, $state, $outcome, $reason );
@@ -218,7 +219,9 @@ final class AuthorizationRelease {
 		}
 
 		if ( \in_array( $close_status, [ '1', '7' ], true ) ) {
-			return [ 'retry', \sprintf( '請款處理中（CloseStatus=%s），暫時無法取消或退款', $close_status ) ];
+			// 請款申請中／處理中：先取消授權（#147 以前同樣狀態直接取消是成功的），
+			// 回「已請款」改走退款；兩者都不成立才重試（issue #163）。
+			return self::cancel_or_refund( $trade_no, $state, \sprintf( '請款處理中（CloseStatus=%s）', $close_status ) );
 		}
 
 		return self::cancel_or_refund( $trade_no, $state, \sprintf( '未請款（CloseStatus=%s）', $close_status ?: '-' ) );
@@ -242,9 +245,9 @@ final class AuthorizationRelease {
 				self::log( 'warning', "5 元綁卡授權取消失敗（已請款），改走退款：{$e->getMessage()}", $trade_no, $state );
 				return self::refund( $trade_no, $state, $context . '，取消授權時已請款（' . $e->getMessage() . '）' );
 			}
-			return [ 'retry', '取消授權失敗：' . $e->getMessage() ];
+			return [ 'retry', $context . '，取消授權失敗：' . $e->getMessage() ];
 		} catch ( \Throwable $e ) {
-			return [ 'retry', '取消授權請求失敗：' . $e->getMessage() ];
+			return [ 'retry', $context . '，取消授權請求失敗：' . $e->getMessage() ];
 		}
 	}
 
@@ -385,8 +388,9 @@ final class AuthorizationRelease {
 		self::compare_and_swap( $trade_no, self::current_row( $trade_no, $state ), $next );
 
 		if ( 'retry' === $outcome ) {
-			self::enqueue( $trade_no, self::RETRY_DELAY );
-			self::log( 'warning', \sprintf( '5 元綁卡授權釋放第 %d 次未完成，%d 分鐘後重試：%s', $state['tries'], self::RETRY_DELAY / 60, $reason ), $trade_no, $next );
+			$delay = self::retry_delay( (int) $state['tries'] );
+			self::enqueue( $trade_no, $delay );
+			self::log( 'warning', \sprintf( '5 元綁卡授權釋放第 %d 次未完成，%s後重試：%s', $state['tries'], self::format_delay( $delay ), $reason ), $trade_no, $next );
 			return;
 		}
 
@@ -425,6 +429,43 @@ final class AuthorizationRelease {
 		$order->add_order_note(
 			\esc_html( \sprintf( '%s（交易編號：%s）。%s', $labels[ $outcome ] ?? $outcome, $trade_no, $reason ) )
 		);
+	}
+
+	/**
+	 * 最多執行次數（重試間隔數 + 第一次）
+	 *
+	 * @return int
+	 */
+	private static function max_tries(): int {
+		return \count( self::RETRY_DELAYS ) + 1;
+	}
+
+	/**
+	 * 第 $tries 次執行未完成後，下次執行前要等的秒數
+	 *
+	 * @param int $tries 已執行次數（含本次）
+	 *
+	 * @return int
+	 */
+	private static function retry_delay( int $tries ): int {
+		$index = \min( \max( $tries, 1 ), \count( self::RETRY_DELAYS ) ) - 1;
+
+		return self::RETRY_DELAYS[ $index ];
+	}
+
+	/**
+	 * 秒數轉成 log 用的文字（例：10 分鐘、3 小時）
+	 *
+	 * @param int $seconds 秒數
+	 *
+	 * @return string
+	 */
+	private static function format_delay( int $seconds ): string {
+		if ( $seconds >= 3600 && 0 === $seconds % 3600 ) {
+			return \sprintf( '%d 小時', $seconds / 3600 );
+		}
+
+		return \sprintf( '%d 分鐘', (int) \ceil( $seconds / 60 ) );
 	}
 
 	/**
