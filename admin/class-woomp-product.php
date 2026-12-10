@@ -451,11 +451,28 @@ if ( ! class_exists( 'WooMP_Product' ) ) {
 
 		/**
 		 * 取得目前 attribute_type 值
+		 *
+		 * @param string $attribute_name 屬性名稱。
+		 * @param int    $product_id     存放屬性介面設定的商品 ID；沒給時沿用舊行為（`$_POST['post_id']`，再來是 global `$post`）。
+		 * @return string|false
 		 */
-		public static function get_attribute_highlighted( $attribute_name ) {
+		public static function get_attribute_highlighted( $attribute_name, $product_id = 0 ) {
 			global $post;
 
-			$post_id        = isset( $_POST['post_id'] ) ? absint( $_POST['post_id'] ) : $post->ID;
+			$post_id = absint( $product_id );
+			if ( ! $post_id ) {
+				// 後台 WooCommerce 屬性 AJAX（新增／儲存屬性）帶的商品 ID，nonce 由 WooCommerce 驗證。
+				if ( isset( $_POST['post_id'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+					$post_id = absint( $_POST['post_id'] ); // phpcs:ignore WordPress.Security.NonceVerification.Missing
+				} elseif ( $post instanceof WP_Post ) {
+					$post_id = $post->ID;
+				}
+			}
+
+			if ( ! $post_id ) {
+				return false;
+			}
+
 			$attribute_name = strtolower( sanitize_title( $attribute_name ) );
 			$val            = get_post_meta( $post_id, 'attribute_' . $attribute_name . '_type', true );
 
@@ -536,11 +553,21 @@ if ( ! class_exists( 'WooMP_Product' ) ) {
 		 */
 		public static function variation_radio_buttons( $html, $args ) {
 
-			global $post;
+			// 本頁的主商品。一般文章／頁面裡的「單一商品」區塊、[product_page] 短代碼、頁面產生器等情境，
+			// global $post 不是商品，wc_get_product() 會回傳 false，不能直接串 ->get_type()（issue #151）。
+			$page_product = self::get_current_post_product();
 
-			// 判斷為 WPC Product Bundle 外掛的商品則直接回傳原始的 html 結構
-			if ( wc_get_product( $post->ID )->get_type() === 'woosg' || wc_get_product( $post->ID )->get_type() === 'woosb' ) {
-				return $html;
+			// 判斷為 WPC Product Bundle 外掛的商品則直接回傳原始的 html 結構。
+			// 組合商品頁裡的子商品選單：$args['product'] 是子商品，組合商品要看本頁主商品（global $post）
+			// 或 WooCommerce 目前的 global $product（區塊／短代碼輸出組合商品時）。
+			$context_products = [ $page_product ];
+			if ( isset( $GLOBALS['product'] ) && $GLOBALS['product'] instanceof WC_Product ) {
+				$context_products[] = $GLOBALS['product'];
+			}
+			foreach ( $context_products as $context_product ) {
+				if ( $context_product && in_array( $context_product->get_type(), [ 'woosg', 'woosb' ], true ) ) {
+					return $html;
+				}
 			}
 
 			$args = wp_parse_args(
@@ -576,7 +603,10 @@ if ( ! class_exists( 'WooMP_Product' ) ) {
 				$options    = $attributes[ $attribute ];
 			}
 
-			$attribute_type = self::get_attribute_highlighted( $attribute );
+			// 前台介面設定存在商品（父商品）的 meta：優先用 WooCommerce 傳進來的商品，拿不到才退回本頁主商品。
+			// 以前用 global $post，在一般文章裡會讀到文章的 meta，按鈕樣式就不會套用。
+			$type_product   = $product instanceof WC_Product ? $product : $page_product;
+			$attribute_type = (string) self::get_attribute_highlighted( $attribute, $type_product ? $type_product->get_id() : 0 );
 
 			if ( ! empty( $options ) && strpos( $attribute_type, 'radio' ) !== false ) {
 
@@ -726,6 +756,26 @@ if ( ! class_exists( 'WooMP_Product' ) ) {
 				return $html;
 			}
 		}
+
+		/**
+		 * 取得 global $post 對應的商品
+		 *
+		 * 只有商品頁的 global $post 是商品；一般文章、頁面或沒有 global $post 時回傳 null。
+		 *
+		 * @return WC_Product|null
+		 */
+		private static function get_current_post_product() {
+			global $post;
+
+			if ( ! $post instanceof WP_Post ) {
+				return null;
+			}
+
+			$product = wc_get_product( $post );
+
+			return $product instanceof WC_Product ? $product : null;
+		}
+
 		public static function variation_check( $active, $variation ) {
 			if ( ! $variation->is_in_stock() && ! $variation->backorders_allowed() ) {
 				return false;
