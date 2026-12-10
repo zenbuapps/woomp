@@ -67,7 +67,7 @@ final class InoviceManagement {
 	 */
 	public function render_meta_box_content( $post ): void {
 		// HPOS 相容：從 $post 取得訂單或訂閱物件
-		$order_or_subscription = Woomp_HPOS_Helper::get_order( $post );
+		$order_or_subscription = \Woomp_HPOS_Helper::get_order( $post );
 		if ( ! $order_or_subscription ) {
 			// 若為訂閱，嘗試以 wcs_get_subscription 取得
 			$post_id = $post instanceof \WP_Post ? $post->ID : $post->get_id();
