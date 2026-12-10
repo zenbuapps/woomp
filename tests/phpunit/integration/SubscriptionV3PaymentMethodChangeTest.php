@@ -20,6 +20,9 @@
  *   以 EncryptUtils::decrypt 檢查送出內容，回應用真正的 AES-256-GCM 加密（不手刻假字串）。
  * - T-F*、T-W1 在別的測試檔。
  *
+ * issue #149：T-Q*（換卡嘗試建立時排延遲對帳，3D 結果通知漏收時以 trade/query 查到 5 元授權就交給
+ * AuthorizationRelease）、T-R8／T-R9（3D 導回的備註來源與「同時更新所有訂閱」）。
+ *
  * 執行指令：
  * docker exec <woomp-tests-cli> sh -c 'cd /var/www/html/wp-content/plugins/woomp && WP_TESTS_DIR=/wordpress-phpunit php vendor/bin/phpunit --configuration tests/phpunit/phpunit.xml.dist --no-coverage --testdox --filter SubscriptionV3PaymentMethodChange'
  *
@@ -49,6 +52,8 @@ final class SubscriptionV3PaymentMethodChangeTest extends WP_UnitTestCase {
 	private const THREE_D_URL   = 'https://sandbox-api.payuni.com.tw/api/credit_3d/T147ABC';
 	private const CANCEL_HOOK   = 'payuni_cancel_zero_authorization';
 	private const CHANGE_CLASS  = \J7\Payuni\Domains\Subscription\PaymentMethodChange::class;
+	private const RECONCILER    = \J7\Payuni\Domains\Subscription\PaymentMethodChangeReconciler::class;
+	private const RECONCILE_HOOK = 'woomp_payuni_change_payment_reconcile';
 
 	/**
 	 * 測試用客戶 ID
@@ -1028,6 +1033,403 @@ final class SubscriptionV3PaymentMethodChangeTest extends WP_UnitTestCase {
 	}
 
 	// ──────────────────────────────────────────────
+	// issue #149：換卡 5 元授權對帳 T-Q*
+	// ──────────────────────────────────────────────
+
+	/**
+	 * T-Q1：每次換卡嘗試送出前就排一次延遲對帳（預設 30 分鐘，參數為訂閱 ID、MerTradeNo、第 1 次）
+	 *
+	 * @group happy
+	 */
+	public function test_T_Q1_換卡嘗試建立時排延遲對帳(): void {
+		$subscription = $this->create_v1_subscription();
+		$before       = time();
+		$mer          = $this->start_3d_attempt( $subscription );
+
+		$this->assertSame( 1, $this->count_reconcile_actions( $subscription->get_id(), $mer, 1 ), '要排一次對帳' );
+		$next = as_next_scheduled_action( self::RECONCILE_HOOK, [ $subscription->get_id(), $mer, 1 ] );
+		$this->assertIsInt( $next );
+		$this->assertGreaterThanOrEqual( $before + 1800, $next, '預設延遲 30 分鐘' );
+	}
+
+	/**
+	 * T-Q1：延遲秒數可用 filter 調整
+	 *
+	 * @group happy
+	 */
+	public function test_T_Q1_延遲可由filter調整(): void {
+		add_filter( 'woomp_payuni_change_payment_reconcile_delay', static fn() => 600 );
+		$subscription = $this->create_v1_subscription();
+		$before       = time();
+		$mer          = $this->start_3d_attempt( $subscription );
+		remove_all_filters( 'woomp_payuni_change_payment_reconcile_delay' );
+
+		$next = as_next_scheduled_action( self::RECONCILE_HOOK, [ $subscription->get_id(), $mer, 1 ] );
+		$this->assertIsInt( $next );
+		$this->assertLessThan( $before + 1800, $next );
+		$this->assertGreaterThanOrEqual( $before + 600, $next );
+	}
+
+	/**
+	 * T-Q1：對帳 callback 已註冊
+	 *
+	 * @group smoke
+	 */
+	public function test_T_Q1_對帳hook已註冊(): void {
+		$this->assertNotFalse( has_action( self::RECONCILE_HOOK, [ self::RECONCILER, 'reconcile' ] ) );
+	}
+
+	/**
+	 * T-Q2：同步授權成功時已排過 5 元釋放 → 對帳不呼叫 PayUni
+	 *
+	 * @group happy
+	 */
+	public function test_T_Q2_已排過釋放時對帳不查詢(): void {
+		$subscription         = $this->create_v1_subscription();
+		$this->payuni_handler = fn( array $p ) => $this->success_payload( $p );
+		$this->submit_change( $subscription );
+		$mer = $this->last_mer_trade_no();
+
+		$this->requests = [];
+		$outcome        = $this->run_reconcile( $subscription->get_id(), $mer, 1 );
+
+		$this->assertSame( 'skipped', $outcome );
+		$this->assertCount( 0, $this->requests, '已排過釋放就不需要查詢' );
+		$this->assertSame( 1, $this->count_cancel_actions( 'TN_' . $mer ), '釋放排程維持一筆' );
+	}
+
+	/**
+	 * T-Q3：3D 結果通知漏收、顧客也沒回來 → 對帳以 MerTradeNo 查到 5 元授權成功，交給 AuthorizationRelease
+	 *
+	 * 不綁卡、不改付款方式、不清 pending（背景通知之後才到時仍要能完成綁定）。
+	 *
+	 * @group happy
+	 */
+	public function test_T_Q3_通知漏收時查到授權就排程釋放(): void {
+		$subscription = $this->create_v1_subscription();
+		$mer          = $this->start_3d_attempt( $subscription );
+
+		$this->requests       = [];
+		$this->payuni_handler = fn( array $p, string $url ) => $this->query_payload( $p, [ 'TradeStatus' => '1' ] );
+		$outcome              = $this->run_reconcile( $subscription->get_id(), $mer, 1 );
+
+		$this->assertSame( 'released', $outcome );
+		$queries = $this->requests_to( 'trade/query' );
+		$this->assertCount( 1, $queries );
+		$this->assertSame( $mer, $queries[0]['params']['MerTradeNo'] ?? '', '以 MerTradeNo 查詢' );
+		$this->assertArrayNotHasKey( 'TradeNo', $queries[0]['params'], '3D 漏收時沒有 TradeNo 可查' );
+
+		$this->assertSame( 1, $this->count_cancel_actions( 'TN_' . $mer ), '要交給 AuthorizationRelease 釋放 5 元' );
+		$this->assertSame( 0, $this->count_reconcile_actions( $subscription->get_id(), $mer, 2 ), '已有結果不再重查' );
+
+		$fresh = wcs_get_subscription( $subscription->get_id() );
+		$this->assertSame( self::V1_GATEWAY_ID, $fresh->get_payment_method(), '查詢結果沒有 CreditHash，付款方式不變' );
+		$this->assertSame( $mer, (string) ( $fresh->get_meta( '_payuni_change_pending' )['mer_trade_no'] ?? '' ), 'pending 不動，晚到的通知仍可完成綁定' );
+
+		$notes = implode( "\n", $this->note_contents( $fresh ) );
+		$this->assertStringContainsString( '換卡對帳', $notes );
+		$this->assertStringContainsString( 'TN_' . $mer, $notes );
+	}
+
+	/**
+	 * T-Q4：對帳排過釋放後背景通知才到 → 仍完成綁定，5 元只取消一次（AuthorizationRelease 冪等）
+	 *
+	 * @group happy
+	 */
+	public function test_T_Q4_對帳後通知才到仍綁定且只取消一次(): void {
+		$subscription = $this->create_v1_subscription();
+		$mer          = $this->start_3d_attempt( $subscription );
+
+		$this->payuni_handler = fn( array $p, string $url ) => $this->query_payload( $p, [ 'TradeStatus' => '1' ] );
+		$this->assertSame( 'released', $this->run_reconcile( $subscription->get_id(), $mer, 1 ) );
+
+		$response = $this->deliver_notify( $mer, [ 'CreditHash' => 'Q4_HASH' ] );
+		$this->assertTrue( (bool) ( $response['success'] ?? false ) );
+		$this->assertNotNull( $this->find_token_by_hash( 'Q4_HASH', self::GATEWAY_ID ), '晚到的通知仍要綁定' );
+		$this->assertSame( self::GATEWAY_ID, wcs_get_subscription( $subscription->get_id() )->get_payment_method() );
+
+		// 執行所有等待中的釋放排程
+		$this->requests       = [];
+		$this->payuni_handler = function ( array $p, string $url ) {
+			if ( false !== strpos( $url, 'trade/cancel' ) ) {
+				return [
+					'Status'  => 'SUCCESS',
+					'Message' => '取消授權成功',
+					'MerID'   => $this->merchant_id(),
+					'TradeNo' => (string) ( $p['TradeNo'] ?? '' ),
+				];
+			}
+			return $this->query_payload( $p, [ 'CloseStatus' => '9' ] );
+		};
+		$pending = $this->count_cancel_actions( 'TN_' . $mer );
+		$this->assertGreaterThanOrEqual( 1, $pending );
+		for ( $i = 0; $i < $pending; $i++ ) {
+			do_action( self::CANCEL_HOOK, 'TN_' . $mer );
+		}
+
+		$this->assertCount( 1, $this->requests_to( 'trade/cancel' ), '同一筆 5 元只能取消一次' );
+	}
+
+	/**
+	 * T-Q5：PayUni 查無此次換卡的交易（QUERY03001）→ 不釋放、不重查
+	 *
+	 * @group error
+	 */
+	public function test_T_Q5_查無交易時不釋放也不重查(): void {
+		$subscription = $this->create_v1_subscription();
+		$mer          = $this->start_3d_attempt( $subscription );
+
+		$this->payuni_handler = fn( array $p ) => [
+			'__outer_status' => 'QUERY03001',
+			'Status'         => 'QUERY03001',
+			'Message'        => '查無符合訂單資料',
+			'MerID'          => $this->merchant_id(),
+		];
+
+		$this->assertSame( 'none', $this->run_reconcile( $subscription->get_id(), $mer, 1 ) );
+		$this->assertSame( 0, $this->count_cancel_actions( 'TN_' . $mer ) );
+		$this->assertSame( 0, $this->count_reconcile_actions( $subscription->get_id(), $mer, 2 ) );
+	}
+
+	/**
+	 * T-Q5：授權失敗／取消／逾期 → 授權沒有成立，不釋放、不重查
+	 *
+	 * @dataProvider provide_failed_trade_status
+	 * @group error
+	 *
+	 * @param string $trade_status TradeStatus
+	 */
+	public function test_T_Q5_授權未成立時不釋放( string $trade_status ): void {
+		$subscription = $this->create_v1_subscription();
+		$mer          = $this->start_3d_attempt( $subscription );
+
+		$this->payuni_handler = fn( array $p ) => $this->query_payload( $p, [ 'TradeStatus' => $trade_status ] );
+
+		$this->assertSame( 'none', $this->run_reconcile( $subscription->get_id(), $mer, 1 ) );
+		$this->assertSame( 0, $this->count_cancel_actions( 'TN_' . $mer ) );
+		$this->assertSame( 0, $this->count_reconcile_actions( $subscription->get_id(), $mer, 2 ) );
+	}
+
+	/**
+	 * 授權沒有成立的 TradeStatus
+	 *
+	 * @return array<string, array{0: string}>
+	 */
+	public function provide_failed_trade_status(): array {
+		return [
+			'付款失敗' => [ '2' ],
+			'付款取消' => [ '3' ],
+			'交易逾期' => [ '4' ],
+		];
+	}
+
+	/**
+	 * T-Q6：交易待確認（TradeStatus=8）或資料處理中（DataSource=B）→ 重查；最後一次仍未確定轉人工
+	 *
+	 * @dataProvider provide_uncertain_row
+	 * @group error
+	 *
+	 * @param array $row 查詢結果欄位
+	 */
+	public function test_T_Q6_待確認時重查最後轉人工( array $row ): void {
+		$subscription = $this->create_v1_subscription();
+		$mer          = $this->start_3d_attempt( $subscription );
+		$id           = $subscription->get_id();
+
+		$this->payuni_handler = fn( array $p ) => $this->query_payload( $p, $row );
+
+		$this->assertSame( 'retry', $this->run_reconcile( $id, $mer, 1 ) );
+		$this->assertSame( 1, $this->count_reconcile_actions( $id, $mer, 2 ), '要排第 2 次查詢' );
+		$this->assertSame( 'retry', $this->run_reconcile( $id, $mer, 2 ) );
+		$this->assertSame( 1, $this->count_reconcile_actions( $id, $mer, 3 ), '要排第 3 次查詢' );
+
+		$this->error_logs = [];
+		$this->assertSame( 'manual', $this->run_reconcile( $id, $mer, 3 ) );
+		$this->assertSame( 0, $this->count_reconcile_actions( $id, $mer, 4 ), '次數用完不再排程' );
+		$this->assertSame( 0, $this->count_cancel_actions( 'TN_' . $mer ), '未確定不可釋放' );
+		$this->assertNotEmpty( $this->error_logs, '轉人工要寫 error log' );
+
+		$notes = implode( "\n", $this->note_contents( wcs_get_subscription( $id ) ) );
+		$this->assertStringContainsString( 'PayUni 後台', $notes, '要請商家到 PayUni 後台確認' );
+	}
+
+	/**
+	 * 尚未確定的查詢結果
+	 *
+	 * @return array<string, array{0: array}>
+	 */
+	public function provide_uncertain_row(): array {
+		return [
+			'訂單待確認'   => [ [ 'TradeStatus' => '8' ] ],
+			'資料處理中 B' => [
+				[
+					'TradeStatus' => '1',
+					'DataSource'  => 'B',
+				],
+			],
+		];
+	}
+
+	/**
+	 * T-Q6：3D 沒完成（TradeStatus=0／9）→ 重查，最後仍未付款視為授權未成立，不轉人工
+	 *
+	 * @group error
+	 */
+	public function test_T_Q6_未付款到最後視為未授權(): void {
+		$subscription = $this->create_v1_subscription();
+		$mer          = $this->start_3d_attempt( $subscription );
+		$id           = $subscription->get_id();
+
+		$this->payuni_handler = fn( array $p ) => $this->query_payload( $p, [ 'TradeStatus' => '0' ] );
+
+		$this->assertSame( 'retry', $this->run_reconcile( $id, $mer, 1 ) );
+		$this->error_logs = [];
+		$this->assertSame( 'none', $this->run_reconcile( $id, $mer, 3 ) );
+		$this->assertSame( [], $this->error_logs, '3D 沒完成是常態，不寫 error' );
+		$this->assertSame( 0, $this->count_cancel_actions( 'TN_' . $mer ) );
+	}
+
+	/**
+	 * T-Q7：查詢連線失敗 → 重查；最後一次仍失敗轉人工
+	 *
+	 * @group error
+	 */
+	public function test_T_Q7_查詢失敗時重查最後轉人工(): void {
+		$subscription = $this->create_v1_subscription();
+		$mer          = $this->start_3d_attempt( $subscription );
+		$id           = $subscription->get_id();
+
+		$this->payuni_handler = static fn() => new \WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' );
+
+		$this->assertSame( 'retry', $this->run_reconcile( $id, $mer, 1 ) );
+		$this->assertSame( 1, $this->count_reconcile_actions( $id, $mer, 2 ) );
+		$this->assertSame( 'manual', $this->run_reconcile( $id, $mer, 3 ) );
+		$this->assertSame( 0, $this->count_reconcile_actions( $id, $mer, 4 ) );
+	}
+
+	/**
+	 * T-Q8：查到成功但金額不是 5 元 → 不釋放、寫 error
+	 *
+	 * @group security
+	 */
+	public function test_T_Q8_金額不是5元不釋放(): void {
+		$subscription = $this->create_v1_subscription();
+		$mer          = $this->start_3d_attempt( $subscription );
+
+		$this->payuni_handler = fn( array $p ) => $this->query_payload(
+			$p,
+			[
+				'TradeStatus' => '1',
+				'TradeAmt'    => '9450',
+			]
+		);
+
+		$this->error_logs = [];
+		$this->assertSame( 'manual', $this->run_reconcile( $subscription->get_id(), $mer, 1 ) );
+		$this->assertSame( 0, $this->count_cancel_actions( 'TN_' . $mer ) );
+		$this->assertNotEmpty( $this->error_logs );
+	}
+
+	/**
+	 * T-Q9：參數不正確（MerTradeNo 不屬於該訂閱、格式不對）→ 不查詢
+	 *
+	 * @group security
+	 */
+	public function test_T_Q9_參數不正確時不查詢(): void {
+		$subscription = $this->create_v1_subscription();
+		$mer          = $this->start_3d_attempt( $subscription );
+
+		$this->requests = [];
+		$this->assertSame( 'invalid', $this->run_reconcile( $subscription->get_id() + 1, $mer, 1 ) );
+		$this->assertSame( 'invalid', $this->run_reconcile( $subscription->get_id(), 'ORDER-123', 1 ) );
+		$this->assertSame( 'invalid', $this->run_reconcile( 0, $mer, 1 ) );
+		$this->assertCount( 0, $this->requests );
+	}
+
+	/**
+	 * T-Q10：同步請求逾時（PayUni 端其實已授權）→ 換卡失敗，但對帳仍會查到並釋放 5 元
+	 *
+	 * @group error
+	 */
+	public function test_T_Q10_同步請求逾時仍由對帳釋放(): void {
+		$subscription         = $this->create_v1_subscription();
+		$this->payuni_handler = static fn() => new \WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' );
+		$result               = $this->submit_change( $subscription );
+		$this->assertSame( 'failure', $result['result'] ?? '' );
+		$mer = $this->last_mer_trade_no();
+		$this->assertSame( 1, $this->count_reconcile_actions( $subscription->get_id(), $mer, 1 ), '請求失敗也要排對帳' );
+
+		$this->payuni_handler = fn( array $p ) => $this->query_payload( $p, [ 'TradeStatus' => '1' ] );
+		$this->assertSame( 'released', $this->run_reconcile( $subscription->get_id(), $mer, 1 ) );
+		$this->assertSame( 1, $this->count_cancel_actions( 'TN_' . $mer ) );
+		$this->assertSame( self::V1_GATEWAY_ID, wcs_get_subscription( $subscription->get_id() )->get_payment_method() );
+	}
+
+	// ──────────────────────────────────────────────
+	// issue #149：3D 導回的備註來源 T-R8、同時更新所有訂閱 T-R9
+	// ──────────────────────────────────────────────
+
+	/**
+	 * T-R8：3D 導回完成／失敗的備註標示「3D 導回」，背景通知仍標示「背景通知」
+	 *
+	 * @group happy
+	 */
+	public function test_T_R8_導回的備註來源標示3D導回(): void {
+		$returned = $this->create_v1_subscription();
+		$mer      = $this->start_3d_attempt( $returned );
+		$this->call_return( (string) $returned->get_id(), $this->signed_post( $mer, [ 'CreditHash' => 'R8_HASH' ] ) );
+
+		$notes = implode( "\n", $this->note_contents( wcs_get_subscription( $returned->get_id() ) ) );
+		$this->assertStringContainsString( '換卡完成（3D 導回）', $notes );
+		$this->assertStringNotContainsString( '背景通知', $notes );
+
+		$failed = $this->create_v1_subscription();
+		$mer2   = $this->start_3d_attempt( $failed );
+		$this->call_return(
+			(string) $failed->get_id(),
+			$this->signed_post(
+				$mer2,
+				[
+					'Status'     => 'CREDIT04001',
+					'Message'    => '3D 驗證失敗',
+					'CreditHash' => '',
+				]
+			)
+		);
+		$notes = implode( "\n", $this->note_contents( wcs_get_subscription( $failed->get_id() ) ) );
+		$this->assertStringContainsString( '換卡失敗（3D 導回）', $notes );
+
+		$notified = $this->create_v1_subscription();
+		$mer3     = $this->start_3d_attempt( $notified );
+		$this->deliver_notify( $mer3, [ 'CreditHash' => 'R8_NOTIFY_HASH' ] );
+		$notes = implode( "\n", $this->note_contents( wcs_get_subscription( $notified->get_id() ) ) );
+		$this->assertStringContainsString( '換卡完成（背景通知）', $notes );
+	}
+
+	/**
+	 * T-R9：3D 導回完成時，客戶勾「同時更新所有訂閱」也要補做（與背景通知相同）
+	 *
+	 * @group happy
+	 */
+	public function test_T_R9_導回完成也更新全部訂閱(): void {
+		$subscription_a = $this->create_v1_subscription();
+		$subscription_b = $this->create_v1_subscription();
+		$mer            = $this->start_3d_attempt( $subscription_a );
+
+		$a = wcs_get_subscription( $subscription_a->get_id() );
+		$a->update_meta_data( '_delayed_update_payment_method_all', self::GATEWAY_ID );
+		$a->save();
+
+		$this->call_return( (string) $subscription_a->get_id(), $this->signed_post( $mer, [ 'CreditHash' => 'R9_HASH' ] ) );
+
+		$token = $this->find_token_by_hash( 'R9_HASH', self::GATEWAY_ID );
+		$this->assertNotNull( $token );
+		$b = wcs_get_subscription( $subscription_b->get_id() );
+		$this->assertSame( self::GATEWAY_ID, $b->get_payment_method(), '同客戶另一筆 active 訂閱也要切到 V3' );
+		$this->assertSame( (string) $token->get_id(), (string) $b->get_meta( '_payuni_token_id' ) );
+	}
+
+	// ──────────────────────────────────────────────
 	// Helper：換卡情境
 	// ──────────────────────────────────────────────
 
@@ -1082,13 +1484,16 @@ final class SubscriptionV3PaymentMethodChangeTest extends WP_UnitTestCase {
 	 * @return array wp_remote_post 回應
 	 */
 	private function encrypted_response( array $payload ): array {
+		// `__outer_status` 模擬 PayUni 外層錯誤碼（例如 QUERY03001），內層照常加密
+		$outer_status = (string) ( $payload['__outer_status'] ?? 'SUCCESS' );
+		unset( $payload['__outer_status'] );
 		$encrypt_info = \J7\Payuni\Shared\Utils\EncryptUtils::encrypt( $payload );
 
 		return [
 			'headers'  => [],
 			'body'     => wp_json_encode(
 				[
-					'Status'      => 'SUCCESS',
+					'Status'      => $outer_status,
 					'MerID'       => $this->merchant_id(),
 					'Version'     => '1.0',
 					'EncryptInfo' => $encrypt_info,
@@ -1562,6 +1967,113 @@ final class SubscriptionV3PaymentMethodChangeTest extends WP_UnitTestCase {
 		}
 
 		return null;
+	}
+
+	/**
+	 * 執行一次換卡對帳
+	 *
+	 * @param int    $subscription_id 訂閱 ID
+	 * @param string $mer_trade_no    MerTradeNo
+	 * @param int    $tries           第幾次查詢
+	 *
+	 * @return string
+	 */
+	private function run_reconcile( int $subscription_id, string $mer_trade_no, int $tries ): string {
+		if ( ! class_exists( self::RECONCILER ) ) {
+			$this->fail( '尚未實作: ' . self::RECONCILER );
+		}
+
+		return \J7\Payuni\Domains\Subscription\PaymentMethodChangeReconciler::reconcile( $subscription_id, $mer_trade_no, $tries );
+	}
+
+	/**
+	 * 等待中的換卡對帳排程數量
+	 *
+	 * @param int    $subscription_id 訂閱 ID
+	 * @param string $mer_trade_no    MerTradeNo
+	 * @param int    $tries           第幾次查詢
+	 *
+	 * @return int
+	 */
+	private function count_reconcile_actions( int $subscription_id, string $mer_trade_no, int $tries ): int {
+		if ( ! function_exists( 'as_get_scheduled_actions' ) ) {
+			$this->markTestSkipped( 'Action Scheduler 未載入' );
+		}
+
+		return count(
+			as_get_scheduled_actions(
+				[
+					'hook'     => self::RECONCILE_HOOK,
+					'args'     => [ $subscription_id, $mer_trade_no, $tries ],
+					'status'   => \ActionScheduler_Store::STATUS_PENDING,
+					'per_page' => -1,
+				],
+				'ids'
+			)
+		);
+	}
+
+	/**
+	 * trade/query 回應（Result 陣列，一筆 5 元交易）
+	 *
+	 * @param array $params 請求參數（以 MerTradeNo 或 TradeNo 查詢）
+	 * @param array $fields 覆蓋欄位
+	 *
+	 * @return array
+	 */
+	private function query_payload( array $params, array $fields ): array {
+		$mer = (string) ( $params['MerTradeNo'] ?? '' );
+		if ( '' === $mer && 0 === strpos( (string) ( $params['TradeNo'] ?? '' ), 'TN_' ) ) {
+			$mer = substr( (string) $params['TradeNo'], 3 );
+		}
+
+		return [
+			'Status'  => 'SUCCESS',
+			'Message' => '查詢成功',
+			'MerID'   => $this->merchant_id(),
+			'Result'  => [
+				array_merge(
+					[
+						'MerTradeNo'  => $mer,
+						'TradeNo'     => 'TN_' . $mer,
+						'TradeAmt'    => '5',
+						'TradeStatus' => '1',
+						'PaymentType' => '1',
+						'CloseStatus' => '9',
+						'DataSource'  => 'A',
+					],
+					$fields
+				),
+			],
+		];
+	}
+
+	/**
+	 * 打到指定端點的請求
+	 *
+	 * @param string $endpoint 端點片段（例如 trade/query）
+	 *
+	 * @return array<int, array{url: string, args: array, params: array}>
+	 */
+	private function requests_to( string $endpoint ): array {
+		return array_values(
+			array_filter(
+				$this->requests,
+				static fn( $r ) => false !== strpos( $r['url'], $endpoint )
+			)
+		);
+	}
+
+	/**
+	 * 最後一次換卡請求的 MerTradeNo
+	 *
+	 * @return string
+	 */
+	private function last_mer_trade_no(): string {
+		$trades = $this->trade_requests();
+		$last   = end( $trades );
+
+		return (string) ( $last['params']['MerTradeNo'] ?? '' );
 	}
 
 	/**

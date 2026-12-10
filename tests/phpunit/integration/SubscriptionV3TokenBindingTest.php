@@ -385,6 +385,58 @@ final class SubscriptionV3TokenBindingTest extends WP_UnitTestCase {
 		$this->assertSame( 'pending', $renewal->get_status(), '訂閱的 pending 續訂單必須維持 pending' );
 	}
 
+	/**
+	 * T-B3（issue #149）：交易紀錄備註不可含 CreditHash（可直接幕後續扣的憑證）
+	 *
+	 * 成功、Webhook 補傳、失敗三種備註都會經過同一個組字串的函式；大小寫不同的欄位名稱也要擋。
+	 *
+	 * @group security
+	 */
+	public function test_T_B3_交易紀錄備註不含credit_hash(): void {
+		$order = $this->create_test_order( 9450 );
+		$order->set_status( 'pending' );
+		$order->save();
+
+		$handler = new \J7\Payuni\Infrastructure\Http\TradeHandler();
+		$handler->update_order_status( $order, $this->success_trade_result( 'NOTE_SECRET_HASH' ) );
+
+		// 已付款後 webhook 補傳（另一條寫備註的路徑）
+		$order = \wc_get_order( $order->get_id() );
+		$handler->update_order_status( $order, $this->success_trade_result( 'NOTE_SECRET_HASH' ), true );
+
+		$failed = $this->create_test_order( 9450 );
+		$failed->set_status( 'pending' );
+		$failed->save();
+		$handler->update_order_status(
+			$failed,
+			[
+				'Status'     => 'CREDIT04001',
+				'Message'    => '授權失敗',
+				'MerID'      => 'TEST_MERCHANT',
+				'MerTradeNo' => 'TB3F',
+				'Card4No'    => '5217',
+				'CreditHash' => 'FAIL_SECRET_HASH',
+				'credithash' => 'LOWER_SECRET_HASH',
+			]
+		);
+
+		$notes = '';
+		foreach ( [ $order->get_id(), $failed->get_id() ] as $order_id ) {
+			foreach ( \wc_get_order_notes( [ 'order_id' => $order_id ] ) as $note ) {
+				$notes .= $note->content . "\n";
+			}
+		}
+
+		$this->assertStringContainsString( '交易紀錄（前景授權）', $notes, '前提：成功備註有寫入' );
+		$this->assertStringContainsString( '交易紀錄（Webhook）', $notes, '前提：Webhook 補傳備註有寫入' );
+		$this->assertStringContainsString( '信用卡付款失敗', $notes, '前提：失敗備註有寫入' );
+		$this->assertStringContainsString( '卡號末四碼：5217', $notes, '其他欄位照常顯示' );
+		$this->assertStringNotContainsString( 'NOTE_SECRET_HASH', $notes );
+		$this->assertStringNotContainsString( 'FAIL_SECRET_HASH', $notes );
+		$this->assertStringNotContainsString( 'LOWER_SECRET_HASH', $notes );
+		$this->assertStringNotContainsString( '信用卡 Hash', $notes );
+	}
+
 	// ──────────────────────────────────────────────
 	// Helper 方法
 	// ──────────────────────────────────────────────

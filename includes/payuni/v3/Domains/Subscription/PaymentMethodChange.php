@@ -174,6 +174,9 @@ final class PaymentMethodChange {
 		\add_action( 'template_redirect', [ __CLASS__, 'maybe_show_pending_notice' ] );
 		\add_action( 'woocommerce_api_' . self::RETURN_ENDPOINT, [ __CLASS__, 'handle_return' ] );
 		\add_filter( 'woocommerce_add_success', [ __CLASS__, 'filter_wcs_success_notice' ] );
+
+		// 3D 結果通知漏收且顧客沒回到商店時，靠延遲對帳釋放 5 元（issue #149）
+		PaymentMethodChangeReconciler::register_hooks();
 	}
 
 	/**
@@ -306,6 +309,9 @@ final class PaymentMethodChange {
 		);
 		$subscription->save();
 
+		// 送出前就排對帳：請求逾時、3D 結果通知漏收時，PayUni 端可能已授權 5 元
+		PaymentMethodChangeReconciler::schedule( $subscription, $mer_trade_no );
+
 		try {
 			$result = ( new SubscriptionHandler() )->request_binding_trade(
 				$subscription,
@@ -369,7 +375,7 @@ final class PaymentMethodChange {
 	 *
 	 * @param \WC_Subscription $subscription 訂閱
 	 * @param array            $result       解密後的交易結果（需含 MerTradeNo、TradeNo）
-	 * @param string           $source       'sync'（同步授權）或 'webhook'（背景通知）
+	 * @param string           $source       'sync'（同步授權）、'webhook'（背景通知）或 'return'（3D 導回）
 	 *
 	 * @return bool 換卡是否完成
 	 */
@@ -445,8 +451,8 @@ final class PaymentMethodChange {
 
 		self::log( 'info', "#{$subscription->get_id()} 換卡（payment_method_change）完成", $subscription, $mer_trade_no, $trade_no );
 
-		// 3D 路徑：WCS 在客戶勾「同時更新所有訂閱」時留下延後旗標，由我們在綁卡成功後補做
-		if ( 'webhook' === $source && self::V3_GATEWAY_ID === $subscription->get_meta( self::META_DELAYED_ALL ) ) {
+		// 3D 路徑（背景通知或導回）：WCS 在客戶勾「同時更新所有訂閱」時留下延後旗標，由我們在綁卡成功後補做
+		if ( 'sync' !== $source && self::V3_GATEWAY_ID === $subscription->get_meta( self::META_DELAYED_ALL ) ) {
 			\WC_Subscriptions_Change_Payment_Gateway::update_all_payment_methods_from_subscription( $subscription, self::V3_GATEWAY_ID );
 		}
 
@@ -459,7 +465,7 @@ final class PaymentMethodChange {
 	 * @param \WC_Subscription $subscription 訂閱
 	 * @param string           $mer_trade_no 本次 MerTradeNo
 	 * @param string           $reason       原因（不可含卡號、CreditHash、token）
-	 * @param string           $source       'sync' 或 'webhook'
+	 * @param string           $source       'sync'、'webhook' 或 'return'
 	 *
 	 * @return void
 	 */
@@ -546,10 +552,13 @@ final class PaymentMethodChange {
 	 * @param \WC_Subscription $subscription 訂閱
 	 * @param array            $trade_result 解密後的交易結果
 	 * @param string           $outer_mer_id 外層 MerID
+	 * @param string           $source       'webhook'（背景通知）或 'return'（3D 導回），只影響備註的來源文字
 	 *
 	 * @return bool 是否受理
 	 */
-	public static function handle_notify( \WC_Subscription $subscription, array $trade_result, string $outer_mer_id ): bool {
+	public static function handle_notify( \WC_Subscription $subscription, array $trade_result, string $outer_mer_id, string $source = 'webhook' ): bool {
+		$source = 'return' === $source ? 'return' : 'webhook';
+
 		$mer_trade_no = (string) ( $trade_result['MerTradeNo'] ?? '' );
 		$trade_no     = (string) ( $trade_result['TradeNo'] ?? '' );
 		$status       = (string) ( $trade_result['Status'] ?? '' );
@@ -571,7 +580,7 @@ final class PaymentMethodChange {
 			}
 
 			$message = (string) ( $trade_result['Message'] ?? '' );
-			self::fail( $subscription, $mer_trade_no, \sprintf( 'PayUni 授權失敗（%s）：%s', $status ?: '未知狀態', $message ?: '未提供原因' ), 'webhook' );
+			self::fail( $subscription, $mer_trade_no, \sprintf( 'PayUni 授權失敗（%s）：%s', $status ?: '未知狀態', $message ?: '未提供原因' ), $source );
 			return true;
 		}
 
@@ -591,7 +600,7 @@ final class PaymentMethodChange {
 			return true;
 		}
 
-		self::complete( $subscription, $trade_result, 'webhook' );
+		self::complete( $subscription, $trade_result, $source );
 
 		return true;
 	}
@@ -814,7 +823,7 @@ final class PaymentMethodChange {
 		}
 
 		$outer_mer_id = \is_string( $post['MerID'] ?? null ) ? (string) $post['MerID'] : '';
-		self::handle_notify( $matched, $trade_result, $outer_mer_id );
+		self::handle_notify( $matched, $trade_result, $outer_mer_id, 'return' );
 	}
 
 	/**
@@ -882,6 +891,20 @@ final class PaymentMethodChange {
 		}
 
 		return $attempts;
+	}
+
+	/**
+	 * 讀單筆換卡嘗試（找不到為空陣列）
+	 *
+	 * 給對帳排程判斷這次嘗試是否已經排過 5 元釋放（trade_nos）。
+	 *
+	 * @param \WC_Subscription $subscription 訂閱
+	 * @param string           $mer_trade_no MerTradeNo
+	 *
+	 * @return array{status?: string, time?: int, trade_nos?: string[]}
+	 */
+	public static function get_attempt( \WC_Subscription $subscription, string $mer_trade_no ): array {
+		return self::get_attempts( $subscription )[ $mer_trade_no ] ?? [];
 	}
 
 	/**
@@ -1065,12 +1088,17 @@ final class PaymentMethodChange {
 	/**
 	 * 來源顯示文字
 	 *
-	 * @param string $source 'sync' 或 'webhook'
+	 * @param string $source 'sync'、'webhook' 或 'return'
 	 *
 	 * @return string
 	 */
 	private static function source_label( string $source ): string {
-		return 'webhook' === $source ? '背景通知' : '同步授權';
+		$labels = [
+			'webhook' => '背景通知',
+			'return'  => '3D 導回',
+		];
+
+		return $labels[ $source ] ?? '同步授權';
 	}
 
 	/**

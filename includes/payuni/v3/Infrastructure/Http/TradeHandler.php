@@ -80,6 +80,16 @@ final class TradeHandler
 	];
 
 	/**
+	 * 不寫進訂單備註的欄位（小寫比對）
+	 *
+	 * CreditHash 是可直接幕後續扣的信用卡憑證，後台能看備註的人都不該拿到（issue #149）。
+	 * 已綁定的 token 存在 WC_Payment_Tokens，備註不需要它。
+	 *
+	 * @var string[]
+	 */
+	private const NOTE_EXCLUDED_KEYS = [ 'credithash' ];
+
+	/**
 	 * 執行幕後信用卡交易授權
 	 *
 	 * @param array $request_body 交易請求參數
@@ -565,6 +575,10 @@ final class TradeHandler
 		foreach ( self::LABEL_MAP as $key => $label ) {
 			$processed_keys[] = $key;
 
+			if ( self::is_note_excluded_key( $key ) ) {
+				continue;
+			}
+
 			// 分期群組欄位：非分期交易時跳過
 			if ( \in_array( $key, $installment_keys, true ) && ! $is_installment ) {
 				continue;
@@ -581,7 +595,7 @@ final class TradeHandler
 
 		// Phase 2: 印出不在 LABEL_MAP 中的未知 key（按 trade_result 原始順序）
 		foreach ( $trade_result as $key => $value ) {
-			if ( \in_array( $key, $processed_keys, true ) ) {
+			if ( \in_array( $key, $processed_keys, true ) || self::is_note_excluded_key( (string) $key ) ) {
 				continue;
 			}
 
@@ -593,6 +607,17 @@ final class TradeHandler
 		}
 
 		return $html;
+	}
+
+	/**
+	 * 欄位是否不可寫進訂單備註（不分大小寫，避免 PayUni 回傳大小寫不同時漏擋）
+	 *
+	 * @param string $key 交易結果欄位名稱
+	 *
+	 * @return bool
+	 */
+	private static function is_note_excluded_key( string $key ): bool {
+		return \in_array( \strtolower( $key ), self::NOTE_EXCLUDED_KEYS, true );
 	}
 
 	/**
