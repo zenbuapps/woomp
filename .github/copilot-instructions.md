@@ -23,7 +23,7 @@ Woomp（好用版擴充 MorePower Addon for WooCommerce）是一個以**台灣�
 | 程式碼風格 | WordPress Coding Standards（phpcs.xml）、短陣列語法 `[]` |
 | 建置 | `node build.mjs`（archiver ZIP 打包） |
 | E2E 測試 | Playwright（TypeScript），位於 `e2e/` |
-| 依賴套件 | `oberonlai/wp-metabox`、`dennykuo/invoice-porter`、`guzzlehttp/guzzle ^6.5.8`、`yahnis-elsts/plugin-update-checker ^5.3` |
+| 依賴套件 | `oberonlai/wp-metabox`、`dennykuo/invoice-porter`、`guzzlehttp/guzzle ^7.17.4`、`yahnis-elsts/plugin-update-checker ^5.3` |
 
 ## 目錄結構
 
