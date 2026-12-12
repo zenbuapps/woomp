@@ -1,8 +1,14 @@
 {
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "build": "node build.mjs"
   },
   "devDependencies": {
     "archiver": "^8.0.0"
+  },
+  "overrides": {
+    "readdir-glob": "^4.0.0"
   }
 }
