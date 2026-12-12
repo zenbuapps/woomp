@@ -52,3 +52,16 @@ label[for$="new-payment-method"] {
 	opacity: 1;
 	z-index: 50;
 }
+
+/**
+ * 電子發票下拉選單不超出所在欄位（issue #184）
+ * selectWoo 初始化時會把當下寬度寫成 inline px，之後容器變窄（手機轉向、其他外掛改版面）不會跟著縮。
+ */
+#invoice-type_field .select2-container,
+#individual-invoice_field .select2-container,
+#donate-number_field .select2-container,
+#ezpay-invoice-type_field .select2-container,
+#ezpay-individual-invoice_field .select2-container,
+#ezpay-donate-number_field .select2-container {
+	max-width: 100%;
+}
