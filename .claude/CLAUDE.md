@@ -20,7 +20,7 @@ Woomp（好用版擴充 MorePower Addon for WooCommerce）是一個以**台灣�
 | 程式碼風格 | WordPress Coding Standards（phpcs.xml）、短陣列語法 `[]`                                                     | —                   |
 | 建置       | `node build.mjs`（archiver ZIP 打包）                                                                        | —                   |
 | E2E 測試   | Playwright（TypeScript），位於 `tests/e2e/`                                                                  | —                   |
-| 依賴套件   | `oberonlai/wp-metabox`、`dennykuo/invoice-porter`、`guzzlehttp/guzzle`、`yahnis-elsts/plugin-update-checker` | ^6.5.8 / ^5.3       |
+| 依賴套件   | `oberonlai/wp-metabox`、`dennykuo/invoice-porter`、`guzzlehttp/guzzle`、`yahnis-elsts/plugin-update-checker` | ^7.17.4 / ^5.3       |
 
 ## 目錄結構
 
@@ -110,6 +110,14 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 ### 綠界電子發票明細必須加總等於 SalesAmount
 
 綠界在明細加總和 `SalesAmount` 對不上時會回 `RtnCode 1200031`。`EcpayInvoiceHandler::build_invoice_items()` 的商品、運費、費用都列**含稅**金額，折扣行**不自己重算稅額**，一律用「訂單總額 − 已列出的明細」的差額（issue #137：以前用 `get_total_tax()` 算，那是折扣後的稅，而且含運費稅，只在 WC 沒開稅金時才剛好對）。多數台灣商店沒開 WC 稅金，所以稅相關的 bug 平常看不到，測試要開稅金才測得出來（`EcpayInvoiceItemsTest`）。
+
+### guzzle 只給 ezPay 電子發票使用，且會和同站外掛互相影響
+
+只有 ezPay 電子發票（`dennykuo/invoice-porter`）用 guzzle，其他金流、物流、發票都是 `wp_remote_*`。`vendor/` 沒有加前綴，同站外掛誰後載入就用誰的 guzzle 類別（issue #181）：
+- **不載入 guzzle 7 的 `functions_include.php`**：`init.php` 在載入 autoload 前先標記該檔案已載入，載完再拿掉標記。否則 Woomp 先載入、後面有外掛帶 guzzle 6 時，對方和 ezPay 都會 fatal。
+- **invoice-porter 有直接改過**（`src/EzpayApi.php`），升級這個套件會蓋掉：`Result` 為空陣列的處理、`decryptPostData()`、以大寫 `POST` 送出（小寫在 guzzle 7.11 起 deprecated，guzzle 8 會送不出去）。
+- **`psr/http-message` 維持 1.1**：2.0 的介面有回傳型別，可能和其他外掛的舊 PSR-7 實作衝突。
+- 更新依賴時以 PHP 8.0 以下的 platform 解析，避免帶進需要 PHP 8.1 的子套件。測試見 `EzpayGuzzleCompatTest`。
 
 ### ezPay 電子發票以發票號碼判斷是否已開立
 

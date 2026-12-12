@@ -23,7 +23,7 @@ Woomp 是一個單體式 WooCommerce 外掛，將多個子外掛（金流、物�
 | `oberonlai/wp-metabox` | ^1.0 | Metabox 建構器 |
 | `a7/autoload` | ^2.1 | 舊版 PayUni v1 自動載入器 |
 | `dennykuo/invoice-porter` | ^0.2.2 | 發票工具 |
-| `guzzlehttp/guzzle` | ^6.5.8 | HTTP 客戶端 |
+| `guzzlehttp/guzzle` | ^7.17.4 | HTTP 客戶端 |
 | `yahnis-elsts/plugin-update-checker` | ^5.3 | 基於 GitHub 的外掛更新機制 |
 
 ---
