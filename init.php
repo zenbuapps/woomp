@@ -69,7 +69,22 @@ if ( ! $woomp_wc_active ) {
 	return;
 }
 
+/**
+ * 載入 Composer 依賴，但不載入 guzzle 7 的 functions_include.php（已棄用的全域函式，Woomp 沒有用到）。
+ *
+ * Composer 以相同的檔案代碼判斷「這個檔案載過了沒」，guzzle 6 和 7 的代碼一樣。Woomp 先載入 guzzle 7 的函式後，
+ * 同站帶 guzzle 6 的外掛就不會再載入自己的函式，guzzle 6 的類別會呼叫到 guzzle 7 的函式而 fatal。
+ * 所以載入期間先標記為已載入，載完再拿掉標記，讓其他外掛照常載入自己的版本（issue #181）。
+ */
+$woomp_guzzle_functions_id     = '37a3dc5111fe8f707ab4c132ef1dbc62'; // md5( 'guzzlehttp/guzzle:src/functions_include.php' )
+$woomp_guzzle_functions_loaded = ! empty( $GLOBALS['__composer_autoload_files'][ $woomp_guzzle_functions_id ] );
+
+$GLOBALS['__composer_autoload_files'][ $woomp_guzzle_functions_id ] = true;
 require WOOMP_PLUGIN_DIR . 'vendor/autoload.php';
+if ( ! $woomp_guzzle_functions_loaded ) {
+	unset( $GLOBALS['__composer_autoload_files'][ $woomp_guzzle_functions_id ] );
+}
+unset( $woomp_guzzle_functions_id, $woomp_guzzle_functions_loaded );
 
 
 /**

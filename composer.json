@@ -3,7 +3,7 @@
 		"oberonlai/wp-metabox": "^1.0",
 		"a7/autoload": "^2.1",
 		"dennykuo/invoice-porter": "^0.2.2",
-		"guzzlehttp/guzzle": "^6.5.8",
+		"guzzlehttp/guzzle": "^7.17.4",
 		"yahnis-elsts/plugin-update-checker": "^5.3"
 	},
 	"require-dev": {

@@ -31,7 +31,7 @@ class EzpayApi implements ApiRequest
 
 	public function send(string $apiUri, array $postData, $doCheckCode = true, $invoiceData = null)
 	{
-		$response = $this->httpClient->request('post', $apiUri, [
+		$response = $this->httpClient->request('POST', $apiUri, [
 			'form_params' => [
 				'MerchantID_' => $this->instance->merchantID,
 				'PostData_' => $this->encryptPostData($postData),
