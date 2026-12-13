@@ -27,14 +27,14 @@ class Ajax {
 	 */
 	public function generate_invoice() {
 
-		if ( ! \wp_verify_nonce( $_POST['nonce'], 'invoice_handler' ) ) { // phpcs:ignore
+		if ( ! \wp_verify_nonce( $_POST['nonce'] ?? '', 'invoice_handler' ) ) { // phpcs:ignore
 			\wp_send_json_error( __( '發生錯誤，不合法的請求來源！', 'woomp' ) );
 			\wp_die();
 		}
 
 		$update_result = $this->update_invoice_data();
 
-		$order_id = (int) $_POST['orderId']; // phpcs:ignore
+		$order_id = (int) ( $_POST['orderId'] ?? 0 ); // phpcs:ignore
 
 		if ( $update_result ) {
 			$msg = $this->invoice_handler->generate_invoice( $order_id );
@@ -50,11 +50,11 @@ class Ajax {
 	 */
 	public function invalid_invoice() {
 
-		if ( ! wp_verify_nonce( $_POST['nonce'], 'invoice_handler' ) ) { // phpcs:ignore
+		if ( ! wp_verify_nonce( $_POST['nonce'] ?? '', 'invoice_handler' ) ) { // phpcs:ignore
 			\wp_send_json_error( __( '發生錯誤，不合法的請求來源！', 'woomp' ) );
 		}
 
-		$order_id = (int) $_POST['orderId']; // phpcs:ignore
+		$order_id = (int) ( $_POST['orderId'] ?? 0 ); // phpcs:ignore
 
 		if ( ! empty( $order_id ) ) {
 			$msg = $this->invoice_handler->invalid_invoice( $order_id );
@@ -72,7 +72,7 @@ class Ajax {
 	 */
 	public function update_invoice(): void {
 
-		if ( ! \wp_verify_nonce( $_POST['nonce'], 'invoice_handler' ) ) { // phpcs:ignore
+		if ( ! \wp_verify_nonce( $_POST['nonce'] ?? '', 'invoice_handler' ) ) { // phpcs:ignore
 			\wp_send_json_error( __( '發生錯誤，不合法的請求來源！', 'woomp' ) );
 			\wp_die();
 		}
@@ -96,7 +96,7 @@ class Ajax {
 	 */
 	public function update_invoice_data(): bool {
 
-		$order_id = (int) $_POST['orderId']; // phpcs:ignore
+		$order_id = (int) ( $_POST['orderId'] ?? 0 ); // phpcs:ignore
 
 		$invoice_data_keys = [
 			'_invoice_type',
@@ -109,7 +109,7 @@ class Ajax {
 
 		$invoice_data = [];
 		foreach ( $invoice_data_keys as $key ) {
-			$invoice_data[ $key ] = \sanitize_text_field( $_POST[ $key ] ); // phpcs:ignore
+			$invoice_data[ $key ] = \sanitize_text_field( $_POST[ $key ] ?? '' ); // phpcs:ignore
 		}
 
 		$order = \wc_get_order( $order_id );
