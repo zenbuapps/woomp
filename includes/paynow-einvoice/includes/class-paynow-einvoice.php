@@ -808,15 +808,15 @@ class Paynow_Einvoice {
 
 	function paynow_validate_einvoice_fields() {
 
-		$issue_type = $_POST['paynow_ei_issue_type'];
+		$issue_type = $_POST['paynow_ei_issue_type'] ?? '';
 		if ( $issue_type == 'b2b' ) {
-			$buyer_name = $_POST['paynow_ei_buyer_name'];
-			$buyer_ubn  = $_POST['paynow_ei_ubn'];
+			$buyer_name = $_POST['paynow_ei_buyer_name'] ?? '';
+			$buyer_ubn  = $_POST['paynow_ei_ubn'] ?? '';
 			if ( ! $buyer_name || ! $buyer_ubn ) {
 				\wc_add_notice( __( 'Please input the company name and Unified Business NO', 'paynow-einvoice' ), 'error' );
 			}
 		} elseif ( $issue_type == 'b2c' && ! empty( $_POST['paynow_ei_carrier_type'] ) ) {
-			$carrier_num = $_POST['paynow_ei_carrier_num'];
+			$carrier_num = $_POST['paynow_ei_carrier_num'] ?? '';
 			if ( ! $carrier_num ) {
 				\wc_add_notice( __( 'Please input the carrier number', 'paynow-einvoice' ), 'error' );
 			}
@@ -1151,7 +1151,7 @@ class Paynow_Einvoice {
 		}
 
 		foreach ( $fields as $field ) {
-			$value = \sanitize_text_field( $_POST[ $field ] ); // phpcs:ignore
+			$value = \sanitize_text_field( $_POST[ $field ] ?? '' ); // phpcs:ignore
 			if ( empty( $value ) && 'paynow_ei_carrier_type' !== $field ) {
 				continue;
 			}
