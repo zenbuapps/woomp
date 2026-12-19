@@ -423,7 +423,8 @@ function woomp_plugin_update_checker(): void {
 		$update_checker = YahnisElsts\PluginUpdateChecker\v5\PucFactory::buildUpdateChecker(
 			'https://github.com/zenbuapps/woomp',
 			WOOMP_PLUGIN_DIR . 'woomp.php',
-			'woomp'
+			'woomp',
+			24 // 每 24 小時檢查一次，降低匿名 GitHub API 的呼叫量（PUC 預設 12）
 		);
 		/**
 		 * Type
@@ -431,10 +432,52 @@ function woomp_plugin_update_checker(): void {
 		 * @var \Puc_v4p4_Vcs_PluginUpdateChecker $update_checker
 		 */
 		$update_checker->setBranch( 'master' );
-		$update_checker->getVcsApi()->enableReleaseAssets();
+		// 只接受 release 附件 woomp.zip；release 沒有這個附件就視為沒有更新，不會改用原始碼 zipball
+		// 2 = Api::REQUIRE_RELEASE_ASSETS
+		$update_checker->getVcsApi()->enableReleaseAssets( '/^woomp\.zip$/i', 2 );
+		// 只保留 latest_release：GitHub API 被限流時 /releases/latest 失敗，PUC 原本會退回 tag / branch 的原始碼 zipball
+		\add_filter( 'puc_vcs_update_detection_strategies-woomp', 'woomp_only_latest_release_strategy', PHP_INT_MAX );
 	} catch ( \Throwable $th ) { // phpcs:ignore
 		// throw $th;
 	}
+
+	\add_filter( 'upgrader_pre_download', 'woomp_reject_github_source_archive', 10, 4 );
+}
+
+/**
+ * 只保留 PUC 的 latest_release 偵測策略
+ *
+ * @param mixed $strategies PUC 偵測策略 [ strategy_name => callable ]
+ * @return array<string, callable>
+ */
+function woomp_only_latest_release_strategy( $strategies ): array {
+	if ( ! is_array( $strategies ) || ! isset( $strategies['latest_release'] ) || ! is_callable( $strategies['latest_release'] ) ) {
+		return [];
+	}
+	return [ 'latest_release' => $strategies['latest_release'] ];
+}
+
+/**
+ * 更新 woomp 時，下載網址是 GitHub 原始碼壓縮檔（zipball / tarball / archive / codeload）就拒絕
+ * 擋住「PUC 快取在舊版時已經存了 zipball 網址」的站
+ *
+ * @param mixed $reply 預設 false
+ * @param mixed $package 下載網址
+ * @param mixed $upgrader WP_Upgrader
+ * @param mixed $hook_extra 額外資訊
+ * @return mixed false|\WP_Error
+ */
+function woomp_reject_github_source_archive( $reply, $package = '', $upgrader = null, $hook_extra = [] ) {
+	if ( false !== $reply || ! is_string( $package ) || ! is_array( $hook_extra ) || ( $hook_extra['plugin'] ?? '' ) !== plugin_basename( WOOMP_PLUGIN_DIR . 'woomp.php' ) ) {
+		return $reply;
+	}
+	$is_source_archive = preg_match( '#^https?://codeload\.github\.com/#i', $package )
+		|| preg_match( '#^https?://api\.github\.com/repos/[^/]+/[^/]+/(zipball|tarball)(/|$|\?)#i', $package )
+		|| preg_match( '#^https?://github\.com/[^/]+/[^/]+/archive/#i', $package );
+	if ( ! $is_source_archive ) {
+		return $reply;
+	}
+	return new \WP_Error( 'woomp_source_archive_rejected', 'woomp 的更新來源是 GitHub 原始碼壓縮檔，已拒絕更新。請重新檢查更新，或改用 GitHub Release 附件的 woomp.zip。' );
 }
 
 /**
