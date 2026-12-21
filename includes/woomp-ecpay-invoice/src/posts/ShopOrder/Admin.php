@@ -9,6 +9,23 @@ defined( 'ABSPATH' ) || exit;
 
 class Admin {
 
+	/**
+	 * 背景開立發票的 Action Scheduler hook 名稱（issue #190）
+	 */
+	const ASYNC_ISSUE_HOOK = 'woomp_ecpay_issue_invoice_async';
+
+	/**
+	 * 背景開立發票的 Action Scheduler 群組
+	 */
+	const ASYNC_GROUP = 'woomp';
+
+	/**
+	 * 目前是否正在執行 Action Scheduler 的動作
+	 *
+	 * @var bool
+	 */
+	private static $doing_scheduled_action = false;
+
 	public static function init() {
 		$class = new self();
 		add_action( 'admin_enqueue_scripts', [ $class, 'enqueue_script' ] );
@@ -27,6 +44,16 @@ class Admin {
 			$invoice_issue_at = str_replace( 'wc-', '', get_option( 'wc_woomp_ecpay_invoice_issue_at' ) );
 			add_action( 'woocommerce_order_status_' . $invoice_issue_at, [ $class, 'issue_invoice' ], 10, 1 );
 		}
+
+		// 背景開立發票（issue #190）。不受開立模式限制：排程後才改成手動開立時，已排的工作仍要有人接，
+		// 否則 Action Scheduler 會因為沒有 callback 把動作標成失敗。
+		add_action( self::ASYNC_ISSUE_HOOK, [ $class, 'issue_invoice_now' ], 10, 1 );
+
+		// 記錄是否正在執行 Action Scheduler 動作：AS 除了 WP-Cron，也會用 admin-ajax 非同步請求或 WP-CLI 執行，
+		// 這些情況 wp_doing_cron() 都是 false。
+		add_action( 'action_scheduler_begin_execute', [ __CLASS__, 'mark_scheduled_action_start' ], 10, 0 );
+		add_action( 'action_scheduler_after_execute', [ __CLASS__, 'mark_scheduled_action_end' ], 10, 0 );
+		add_action( 'action_scheduler_failed_execution', [ __CLASS__, 'mark_scheduled_action_end' ], 10, 0 );
 
 		if ( 'auto' === get_option( 'wc_woomp_ecpay_invoice_invalid_mode' ) ) {
 			$invoice_invalid_at = str_replace( 'wc-', '', get_option( 'wc_woomp_ecpay_invoice_invalid_at' ) );
@@ -248,12 +275,89 @@ class Admin {
 	 * 開立發票
 	 */
 	public function issue_invoice( $order_id ) {
+		/*
+		 * 續訂扣款、排程（cron／Action Scheduler）裡觸發的開票改成背景工作（issue #190）：
+		 * 開票要連綠界，跟 PAYUNi 扣款、開站等擠在同一個 Action Scheduler 動作裡，
+		 * 容易超過 300 秒被誤標「失敗」。前台結帳仍維持當下開票。
+		 */
+		if ( $this->should_issue_in_background( $order_id ) && $this->enqueue_issue_invoice( $order_id ) ) {
+			return;
+		}
+
+		$this->issue_invoice_now( $order_id );
+	}
+
+	/**
+	 * 實際開立發票（也給背景工作 woomp_ecpay_issue_invoice_async 呼叫）
+	 *
+	 * 已有發票號碼就不會再開，重複排程或重複執行都不會重複開票。
+	 *
+	 * @param int $order_id 訂單 ID
+	 */
+	public function issue_invoice_now( $order_id ) {
 		$order = \wc_get_order( $order_id );
+		if ( ! $order ) {
+			return;
+		}
 
 		if ( $order->get_meta( '_ecpay_invoice_status' ) === '0' || $order->get_meta( '_ecpay_invoice_number' ) === '' ) {
 			$invoice = new EcpayInvoiceHandler();
 			$invoice->generate_invoice( $order_id );
 		}
+	}
+
+	/**
+	 * 這次開票是否要改排背景工作
+	 *
+	 * 續訂訂單，或目前在 WP-Cron／Action Scheduler 動作裡觸發時為 true。
+	 *
+	 * @param int $order_id 訂單 ID
+	 * @return bool
+	 */
+	public function should_issue_in_background( $order_id ): bool {
+		$is_renewal = function_exists( 'wcs_order_contains_renewal' ) && \wcs_order_contains_renewal( $order_id );
+		$background = $is_renewal || \wp_doing_cron() || self::$doing_scheduled_action;
+
+		/**
+		 * 綠界電子發票是否改排背景工作開立
+		 *
+		 * @param bool $background 是否改排背景工作
+		 * @param int  $order_id   訂單 ID
+		 */
+		return (bool) \apply_filters( 'woomp_ecpay_invoice_issue_in_background', $background, (int) $order_id );
+	}
+
+	/**
+	 * 排入背景開立發票，同一張訂單已有待執行的工作就不再排
+	 *
+	 * @param int $order_id 訂單 ID
+	 * @return bool 是否已交給背景工作（已排程或本來就有）；Action Scheduler 不可用時回 false
+	 */
+	public function enqueue_issue_invoice( $order_id ): bool {
+		if ( ! function_exists( 'as_enqueue_async_action' ) || ! function_exists( 'as_has_scheduled_action' ) ) {
+			return false;
+		}
+
+		$args = [ (int) $order_id ];
+		if ( \as_has_scheduled_action( self::ASYNC_ISSUE_HOOK, $args, self::ASYNC_GROUP ) ) {
+			return true;
+		}
+
+		return (bool) \as_enqueue_async_action( self::ASYNC_ISSUE_HOOK, $args, self::ASYNC_GROUP );
+	}
+
+	/**
+	 * Action Scheduler 開始執行動作
+	 */
+	public static function mark_scheduled_action_start(): void {
+		self::$doing_scheduled_action = true;
+	}
+
+	/**
+	 * Action Scheduler 動作執行結束（成功或失敗）
+	 */
+	public static function mark_scheduled_action_end(): void {
+		self::$doing_scheduled_action = false;
 	}
 
 	/**
