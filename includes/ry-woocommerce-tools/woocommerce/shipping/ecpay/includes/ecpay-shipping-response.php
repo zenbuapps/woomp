@@ -9,7 +9,8 @@ class RY_ECPay_Shipping_Response extends RY_ECPay_Shipping_Api {
 
 		// 物流返回代號文件 https://github.com/ECPay/SDK_PHP/blob/master/example/Logistics/logistics_status.xlsx
 
-		// 超商
+		// 超商（2068：7-ELEVEN 店到店賣家已到門市寄件，與全家／萊爾富的 3032 同階段，issue #192）
+		add_action( 'ry_ecpay_shipping_response_status_2068', [ __CLASS__, 'shipping_transporting' ], 10, 2 );
 		add_action( 'ry_ecpay_shipping_response_status_2030', [ __CLASS__, 'shipping_transporting' ], 10, 2 );
 		add_action( 'ry_ecpay_shipping_response_status_3024', [ __CLASS__, 'shipping_transporting' ], 10, 2 );
 		add_action( 'ry_ecpay_shipping_response_status_3032', [ __CLASS__, 'shipping_transporting' ], 10, 2 );
@@ -217,18 +218,82 @@ class RY_ECPay_Shipping_Response extends RY_ECPay_Shipping_Api {
 	}
 
 	public static function shipping_transporting( $ipn_info, $order ) {
-		$order->update_status( 'wmp-in-transit' );
+		self::maybe_update_status( $order, 'wmp-in-transit', $ipn_info );
 	}
 
 	public static function shipping_at_cvs( $ipn_info, $order ) {
-		$order->update_status( 'ry-at-cvs' );
+		self::maybe_update_status( $order, 'ry-at-cvs', $ipn_info );
 	}
 
 	public static function shipping_out_cvs( $ipn_info, $order ) {
-		$order->update_status( 'ry-out-cvs' );
+		self::maybe_update_status( $order, 'ry-out-cvs', $ipn_info );
 	}
 
 	public static function shipping_completed( $ipn_info, $order ) {
-		$order->update_status( 'completed' );
+		self::maybe_update_status( $order, 'completed', $ipn_info );
+	}
+
+	/**
+	 * 取得「目前是這些狀態時不改成 $new_status」的清單
+	 *
+	 * 綠界貨態通知可能延遲或重送（issue #192），不可讓訂單狀態倒退：
+	 * - 配送中：已是配送中（避免重複寄信、重複備註），或已到店、已離店、已完成、已取消、已退款、失敗時都不改
+	 * - 已到店：已是已到店，或已離店、已完成時不改
+	 * - 已離店、已完成：只略過相同狀態
+	 *
+	 * @param string   $new_status 目標狀態（不含 wc- 前綴）
+	 * @param WC_Order $order      訂單
+	 * @param array    $ipn_info   回呼資料
+	 * @return string[]
+	 */
+	protected static function get_blocked_from_statuses( $new_status, $order, $ipn_info ) {
+		$map = [
+			'wmp-in-transit' => [ 'wmp-in-transit', 'ry-at-cvs', 'ry-out-cvs', 'completed', 'cancelled', 'refunded', 'failed' ],
+			'ry-at-cvs'      => [ 'ry-at-cvs', 'ry-out-cvs', 'completed' ],
+		];
+		$blocked = $map[ $new_status ] ?? [ $new_status ];
+
+		/**
+		 * 調整綠界物流回呼「目前是哪些訂單狀態時不改成新狀態」
+		 *
+		 * @param string[] $blocked    訂單狀態（不含 wc- 前綴）
+		 * @param string   $new_status 目標狀態（不含 wc- 前綴）
+		 * @param WC_Order $order      訂單
+		 * @param array    $ipn_info   回呼資料
+		 */
+		$blocked = apply_filters( 'woomp_ecpay_shipping_status_blocked_from', $blocked, $new_status, $order, $ipn_info );
+
+		return is_array( $blocked ) ? array_map( 'strval', $blocked ) : [];
+	}
+
+	/**
+	 * 依貨態更新訂單狀態，但不讓狀態倒退或重複更新
+	 *
+	 * @param WC_Order $order      訂單
+	 * @param string   $new_status 目標狀態（不含 wc- 前綴）
+	 * @param array    $ipn_info   回呼資料
+	 * @return bool 是否有更新
+	 */
+	protected static function maybe_update_status( $order, $new_status, $ipn_info ) {
+		if ( ! $order instanceof WC_Order ) {
+			return false;
+		}
+
+		$current = (string) $order->get_status();
+		if ( in_array( $current, self::get_blocked_from_statuses( $new_status, $order, $ipn_info ), true ) ) {
+			RY_ECPay_Shipping::log(
+				sprintf(
+					'Skip order #%d status change %s -> %s (RtnCode %s)',
+					$order->get_id(),
+					$current,
+					$new_status,
+					is_array( $ipn_info ) ? (string) ( $ipn_info['RtnCode'] ?? '' ) : ''
+				)
+			);
+			return false;
+		}
+
+		$order->update_status( $new_status );
+		return true;
 	}
 }

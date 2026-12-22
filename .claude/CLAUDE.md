@@ -107,6 +107,15 @@ ECPay（綠界）閘道基底 `RY_ECPay_Gateway_Base` 已實作後台退款（`s
 
 PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否有簽章欄位尚未確認。PayNow 查詢結果是否可能比回呼慢（導致真實貨態被判為不符）也尚未用真實物流單確認；若發生，商家改用帶 token 的網址就不會走查證。
 
+### 綠界物流貨態不讓訂單狀態倒退（issue #192）
+
+`RY_ECPay_Shipping_Response` 依貨態碼改訂單狀態。配送中（`wmp-in-transit`）的觸發碼：超商 2068（7-ELEVEN 店到店賣家已到門市寄件）、2030、3024、3032；黑貓 3001、3006；郵局 3113。四個 callback（`shipping_transporting`／`at_cvs`／`out_cvs`／`completed`）都經過 `maybe_update_status()`，綠界通知延遲或重送時不改狀態：
+- 配送中：訂單已是配送中、已到店、已離店、已完成、已取消、已退款、失敗時不改。已是配送中也略過，所以不會重複寄信、重複寫備註。
+- 已到店：訂單已是已到店、已離店、已完成時不改。
+- 已離店、已完成：只略過相同狀態，其他照舊。
+
+`woomp_ecpay_shipping_status_blocked_from` filter（`$blocked, $new_status, $order, $ipn_info`）可調整清單。貨態 meta 與「shipping status from … to …」備註照舊每次更新。測試見 `EcpayShippingStatusTransitionTest`。
+
 ### 綠界電子發票明細必須加總等於 SalesAmount
 
 綠界在明細加總和 `SalesAmount` 對不上時會回 `RtnCode 1200031`。`EcpayInvoiceHandler::build_invoice_items()` 的商品、運費、費用都列**含稅**金額，折扣行**不自己重算稅額**，一律用「訂單總額 − 已列出的明細」的差額（issue #137：以前用 `get_total_tax()` 算，那是折扣後的稅，而且含運費稅，只在 WC 沒開稅金時才剛好對）。多數台灣商店沒開 WC 稅金，所以稅相關的 bug 平常看不到，測試要開稅金才測得出來（`EcpayInvoiceItemsTest`）。
