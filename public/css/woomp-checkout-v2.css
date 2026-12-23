@@ -42,6 +42,13 @@ body.woomp-checkout-v2 div.woocommerce {
 	padding: 0;
 	border: 0;
 	background: none;
+	/* 有些佈景主題（例如 Blocksy）把 form.checkout 本身設成兩欄 grid，版面改由 .woomp-co__grid 負責 */
+	display: block !important;
+	float: none !important;
+	width: 100% !important;
+	max-width: 100% !important;
+	grid-template-columns: none !important;
+	grid-template-areas: none !important;
 }
 .woomp-co.woomp-co *,
 .woomp-co.woomp-co *::before,
@@ -188,7 +195,27 @@ body.admin-bar .woomp-co__aside { top: calc(var(--woomp-co-sticky-top) + 32px); 
 .woomp-co.woomp-co #ship-to-different-address label { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; color: var(--woomp-co-text); cursor: pointer; }
 .woomp-co.woomp-co a { color: var(--woomp-co-ink); text-underline-offset: 3px; }
 .woomp-co.woomp-co input[type="radio"],
-.woomp-co.woomp-co input[type="checkbox"] { accent-color: var(--woomp-co-accent); width: 18px; height: 18px; margin: 0; flex: none; }
+/* 用原生核取方塊／圓鈕：有些佈景主題（例如 Blocksy）用 appearance: none 自己畫，框線顏色在白底上幾乎看不見 */
+.woomp-co.woomp-co input[type="checkbox"],
+.woomp-co.woomp-co input[type="radio"] {
+	appearance: auto;
+	-webkit-appearance: auto;
+	accent-color: var(--woomp-co-accent);
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	flex: none;
+	border: 0;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+}
+.woomp-co.woomp-co input[type="checkbox"]::before,
+.woomp-co.woomp-co input[type="checkbox"]::after,
+.woomp-co.woomp-co input[type="radio"]::before,
+.woomp-co.woomp-co input[type="radio"]::after { content: none; display: none; }
+/* select2 初始化時依原本 select 的寬度寫死 inline width，佈景主題讓 select 變窄時會跟著變窄 */
+.woomp-co.woomp-co .form-row .select2-container { width: 100% !important; }
 
 /* 只有台灣一個選項的國家欄、Woomp 的離島設定欄、金流的隱藏欄位：不顯示（值照常送出） */
 .woomp-co.woomp-co #billing_country_field,
@@ -441,7 +468,9 @@ body.admin-bar .woomp-co__aside { top: calc(var(--woomp-co-sticky-top) + 32px); 
 .woomp-co__summary > .wcsatt-add-cart-to-subscription-wrapper { margin-top: 16px; font-size: 14px; }
 
 /* ---- 先選運送方式 ---- */
-.woomp-co.woomp-co #customer_details.woomp-co__details { display: grid; gap: 20px; }
+.woomp-co.woomp-co #customer_details.woomp-co__details { display: block; }
+/* 步驟卡片間距用相鄰選擇器：佈景主題可能在 checkout_before/after_customer_details 包一層（例如 Blocksy 的 .ct-customer-details），grid gap 會失效 */
+.woomp-co.woomp-co .woomp-co__details .woomp-co__step + .woomp-co__step { margin-top: 20px; }
 .woomp-co--ship-first[data-ship-mode="pickup"] .woomp-co__step--addr,
 .woomp-co--ship-first[data-ship-mode="cvs"] .woomp-co__step--addr,
 .woomp-co--ship-first[data-ship-mode="none"] .woomp-co__step--addr { display: none; }
@@ -590,3 +619,14 @@ body.woomp-checkout-v2 .woocommerce-NoticeGroup-checkout { grid-column: 1 / -1; 
 .woomp-co.woomp-co .woomp-sum__totals td { border: 0 !important; }
 .woomp-co.woomp-co .woomp-co__ship .woomp-ship-price { font-weight: 500; color: var(--woomp-co-ink); white-space: nowrap; }
 .woomp-co.woomp-co .woomp-co__ship .woomp-ship-price .woocommerce-Price-amount { font-weight: inherit; }
+
+/* 佈景主題在 checkout_before/after_order_review 包的外框（例如 Blocksy 的 .ct-order-review），摘要卡片已有自己的外框 */
+.woomp-co.woomp-co .woomp-co__summary .ct-order-review,
+.woomp-co.woomp-co .woomp-co__summary > :has(.woocommerce-checkout-review-order-table) {
+	border: 0;
+	padding: 0;
+	margin: 0;
+	background: none;
+	box-shadow: none;
+}
+.woomp-co.woomp-co .woomp-sum__totals { border: 0 !important; }
