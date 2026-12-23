@@ -165,6 +165,8 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 - **第三方 hook 一律照原名呼叫**：`woocommerce_checkout_before/after_customer_details`、`checkout_billing`／`checkout_shipping`、`before/after_checkout_billing_form`、`before/after_order_notes`、`review_order_before/after_shipping`、`review_order_before/after_order_total`、`checkout_order_review`（暫時拿掉 WC 預設的 `woocommerce_order_review`／`woocommerce_checkout_payment` 避免重複輸出）、`review_order_before/after_submit`、`order_button_html` filter。`CheckoutV2Test` 的渲染測試檢查每個 hook 恰好觸發一次。
 - **數量 ±／移除**：`wc-ajax=woomp_checkout_cart_qty`，驗 nonce（`woomp_checkout_cart_qty`）、走 `woocommerce_update_cart_validation`、依庫存上限夾值；續訂／升降級／重新訂閱品項與 sold individually 商品鎖數量（`woomp_checkout_v2_item_qty_locked` filter）。
 - **先選運送方式**（`wc_woomp_setting_onepage_v2_ship_first`，預設關）：順序為聯絡 → 運送 → 地址 → 發票備註 → 付款。運送類型由 `get_shipping_kind()` 判斷（`local_pickup*`→pickup、`ry_ecpay_shipping_cvs*`／含 `cvs`→cvs，其餘 home；`woomp_checkout_v2_shipping_kind` filter）。門市自取／超商時 `relax_address_fields()`（`woocommerce_checkout_fields` priority 100000，晚於 RY 的 9999 與 Woomp 的 10000）把地址欄位改非必填，讀 POST 的 `shipping_method`，沒有才看 session。超商門市必選仍由 `validate_cvs_store()` 檢查。
+- **WC 版本**：外掛最低支援 WC 7.1，本機 wp-env 是 WC 11。版型用到新版 WC 才有的 API 要加 `method_exists`（`WC_Cart::get_item_product_name()` 是 11.4 才有，staging 的 WC 9.9.8 上曾 fatal）。
+- **佈景主題**：Blocksy 等主題會把 `form.checkout` 設成 grid、在 `checkout_before/after_customer_details` 與 `before/after_order_review` 包外框、用 `appearance: none` 自繪核取方塊。CSS 已固定表單為 block、卡片間距用相鄰選擇器，不依賴主題樣式；改 CSS 後要在 staging（Blocksy）看過。
 - **已知**：`includes/woomp-ecpay-invoice/src/templates/Checkout.php` 選公司發票時有 `Undefined array key "individual-invoice"` warning，任何模式都會發生，與本模式無關。
 
 ### 綠界超商條碼信件用 Code 39 圖片
