@@ -423,14 +423,15 @@ final class Request {
 	 * 找出 V1 定期定額續扣要用的卡（issue #196）
 	 *
 	 * 優先序：
-	 * 1. 續訂單所屬訂閱綁定的 `_payuni_token_id`（屬於同一客人、payuni-credit-subscription 閘道）。
-	 *    付款成功時由 Response::complete_paid_order() 綁上。
+	 * 1. 續訂單所屬訂閱綁定的 `_payuni_v1_bound_token_id`（Response::BOUND_TOKEN_META；屬於同一客人、payuni-credit-subscription 閘道）。
+	 *    付款成功時由 Response::complete_paid_order() 綁上。訂閱上既有的 `_payuni_token_id` 一律不讀，
+	 *    否則已經帶有這個 key 的舊訂閱續扣卡片會改變。
 	 * 2. 客人在 payuni-credit-subscription 閘道內的預設卡。
 	 *    不用 WC_Payment_Tokens::get_customer_default_token()：它不分閘道，
 	 *    客人有舊閘道（例如 cwtpfw）的預設卡時會先拿到那張，這一層就永遠不成立。
 	 * 3. payuni-credit-subscription 的最新卡號。
 	 *
-	 * 沒綁卡的舊訂閱從第 2 層開始，和以前「先用 V1 預設卡，沒有就用最新一筆 V1 卡」相同。
+	 * 沒有 `_payuni_v1_bound_token_id` 的舊訂閱從第 2 層開始，和以前「先用 V1 預設卡，沒有就用最新一筆 V1 卡」相同。
 	 *
 	 * @param \WC_Order $order 續訂單（後台手動扣款時也可能是母單）。
 	 * @return \WC_Payment_Token|null
@@ -449,7 +450,7 @@ final class Request {
 				if ( ! $subscription instanceof WC_Order ) {
 					continue;
 				}
-				$bound_id = $subscription->get_meta( '_payuni_token_id' );
+				$bound_id = $subscription->get_meta( Response::BOUND_TOKEN_META );
 				if ( ! $bound_id || ! \is_numeric( $bound_id ) ) {
 					continue;
 				}

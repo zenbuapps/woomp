@@ -7,9 +7,10 @@
  * 客人有舊閘道（cwtpfw，外掛已停用、閘道未註冊）的預設卡時永遠不成立，一律落到「最新一筆 V1 卡」。
  *
  * 本檔鎖住：
- * 1. 付款後訂閱的 `_payuni_token_id` 是這次付款的卡；V1 閘道內只剩這張預設卡。
+ * 1. 付款後訂閱的 `_payuni_v1_bound_token_id` 是這次付款的卡；V1 閘道內只剩這張預設卡。
+ *    訂閱上既有的 `_payuni_token_id` 不讀也不改（舊訂閱可能早就有，V3 也用它）。
  * 2. 其他閘道的預設卡標記一律不動（未註冊的 cwtpfw、已註冊的其他閘道都一樣）。
- * 3. 續扣找卡：訂閱綁定的卡 → V1 閘道內預設卡 → 最新一筆 V1 卡；
+ * 3. 續扣找卡：訂閱綁定的卡（新 key）→ V1 閘道內預設卡 → 最新一筆 V1 卡；
  *    沒綁卡的舊訂閱和以前一樣（先 V1 預設卡，沒有才最新一筆）。
  * 4. 卡片不屬於訂單客人時不綁、不改預設。
  *
@@ -35,6 +36,8 @@ use PAYUNI\Gateways\Response;
 final class PayuniV1SubscriptionTokenBindingTest extends WP_UnitTestCase {
 
 	private const GATEWAY = 'payuni-credit-subscription';
+
+	private const BOUND_META = '_payuni_v1_bound_token_id';
 
 	/**
 	 * 測試用客戶 ID
@@ -212,11 +215,31 @@ final class PayuniV1SubscriptionTokenBindingTest extends WP_UnitTestCase {
 		$this->assertTrue( $done );
 
 		$subscription = wc_get_order( $subscription->get_id() );
-		$this->assertSame( (string) $old_v1->get_id(), (string) $subscription->get_meta( '_payuni_token_id' ), '訂閱應綁上這次付款的卡' );
+		$this->assertSame( (string) $old_v1->get_id(), (string) $subscription->get_meta( self::BOUND_META ), '訂閱應綁上這次付款的卡' );
 
 		$this->assertTrue( $this->is_default_in_db( $old_v1->get_id() ), '付款用的卡應為 V1 閘道預設卡' );
 		$this->assertFalse( $this->is_default_in_db( $new_v1->get_id() ), 'V1 閘道內其他卡的預設標記應拿掉' );
 		$this->assertTrue( $this->is_default_in_db( $cwtpfw->get_id() ), 'cwtpfw 的預設卡標記應保留' );
+	}
+
+	/**
+	 * 付款綁卡只寫新 key，訂閱上既有的 `_payuni_token_id` 原樣保留
+	 */
+	public function test_付款綁卡不改訂閱上既有的_payuni_token_id(): void {
+		$legacy = $this->make_token( self::GATEWAY, 'V1_HASH_LEGACY_01', false );
+		$paid   = $this->make_token( self::GATEWAY, 'V1_HASH_PAID_0002', false );
+
+		[ , $subscription, $renewal ] = $this->make_subscription_with_renewal();
+		$subscription->update_meta_data( '_payuni_token_id', (string) $legacy->get_id() );
+		$subscription->save();
+		$renewal->update_meta_data( '_payuni_token_id', (string) $paid->get_id() );
+		$renewal->save();
+
+		Response::complete_paid_order( $renewal, $this->formatted( $renewal ), 'test' );
+
+		$subscription = wc_get_order( $subscription->get_id() );
+		$this->assertSame( (string) $legacy->get_id(), (string) $subscription->get_meta( '_payuni_token_id' ), '既有的 _payuni_token_id 不可被改' );
+		$this->assertSame( (string) $paid->get_id(), (string) $subscription->get_meta( self::BOUND_META ) );
 	}
 
 	/**
@@ -258,7 +281,7 @@ final class PayuniV1SubscriptionTokenBindingTest extends WP_UnitTestCase {
 		Response::complete_paid_order( $parent, $this->formatted( $parent ), 'test' );
 
 		$subscription = wc_get_order( $subscription->get_id() );
-		$this->assertSame( (string) $v1->get_id(), (string) $subscription->get_meta( '_payuni_token_id' ) );
+		$this->assertSame( (string) $v1->get_id(), (string) $subscription->get_meta( self::BOUND_META ) );
 	}
 
 	/**
@@ -285,7 +308,7 @@ final class PayuniV1SubscriptionTokenBindingTest extends WP_UnitTestCase {
 		$new_id = $new_tokens[0]->get_id();
 
 		$subscription = wc_get_order( $subscription->get_id() );
-		$this->assertSame( (string) $new_id, (string) $subscription->get_meta( '_payuni_token_id' ) );
+		$this->assertSame( (string) $new_id, (string) $subscription->get_meta( self::BOUND_META ) );
 		$this->assertTrue( $this->is_default_in_db( $new_id ) );
 		$this->assertFalse( $this->is_default_in_db( $old_v1->get_id() ) );
 		$this->assertTrue( $this->is_default_in_db( $cwtpfw->get_id() ), 'cwtpfw 的預設卡標記應保留' );
@@ -305,7 +328,7 @@ final class PayuniV1SubscriptionTokenBindingTest extends WP_UnitTestCase {
 		Response::complete_paid_order( $renewal, $this->formatted( $renewal ), 'test' );
 
 		$subscription = wc_get_order( $subscription->get_id() );
-		$this->assertSame( '', (string) $subscription->get_meta( '_payuni_token_id' ) );
+		$this->assertSame( '', (string) $subscription->get_meta( self::BOUND_META ) );
 		$this->assertFalse( $this->is_default_in_db( $foreign->get_id() ) );
 
 		global $wpdb;
@@ -345,7 +368,7 @@ final class PayuniV1SubscriptionTokenBindingTest extends WP_UnitTestCase {
 		$this->make_token( self::GATEWAY, 'V1_HASH_LATEST_03', false );
 
 		[ , $subscription, $renewal ] = $this->make_subscription_with_renewal();
-		$subscription->update_meta_data( '_payuni_token_id', (string) $bound->get_id() );
+		$subscription->update_meta_data( self::BOUND_META, (string) $bound->get_id() );
 		$subscription->save();
 
 		$this->assertSame( 'V1_HASH_BOUND_01', $this->card_hash( $renewal ) );
@@ -428,16 +451,46 @@ final class PayuniV1SubscriptionTokenBindingTest extends WP_UnitTestCase {
 
 		[ , $subscription, $renewal ] = $this->make_subscription_with_renewal();
 
-		$subscription->update_meta_data( '_payuni_token_id', (string) $foreign->get_id() );
+		$subscription->update_meta_data( self::BOUND_META, (string) $foreign->get_id() );
 		$subscription->save();
 		$this->assertSame( 'V1_HASH_LATEST_01', $this->card_hash( $renewal ) );
 
-		$subscription->update_meta_data( '_payuni_token_id', (string) $v3->get_id() );
+		$subscription->update_meta_data( self::BOUND_META, (string) $v3->get_id() );
 		$subscription->save();
 		$this->assertSame( 'V1_HASH_LATEST_01', $this->card_hash( $renewal ) );
 
 		global $wpdb;
 		$wpdb->delete( $wpdb->prefix . 'woocommerce_payment_tokens', [ 'user_id' => $stranger ] );
+	}
+
+	/**
+	 * 舊訂閱已有 `_payuni_token_id`（V1 卡、同一客人）但沒有新 key：續扣結果與 master 相同，不用那張卡
+	 *
+	 * staging #32832 就是這種情況：訂閱帶 `_payuni_token_id = 14`，預設卡是 15，master 續扣用 15。
+	 */
+	public function test_舊訂閱只有舊_payuni_token_id_時續扣結果與_master_相同(): void {
+		$legacy  = $this->make_token( self::GATEWAY, 'V1_HASH_LEGACY_14', false );
+		$this->make_token( self::GATEWAY, 'V1_HASH_DEFAULT_15', true );
+
+		[ , $subscription, $renewal ] = $this->make_subscription_with_renewal();
+		$subscription->update_meta_data( '_payuni_token_id', (string) $legacy->get_id() );
+		$subscription->save();
+
+		$this->assertSame( 'V1_HASH_DEFAULT_15', $this->card_hash( $renewal ), '不可讀訂閱上既有的 _payuni_token_id' );
+	}
+
+	/**
+	 * 同上，客人沒有 V1 預設卡時：與 master 一樣用最新一筆，不用舊 key 指的那張
+	 */
+	public function test_舊訂閱只有舊_payuni_token_id_且無預設卡時用最新一筆(): void {
+		$legacy = $this->make_token( self::GATEWAY, 'V1_HASH_LEGACY_01', false );
+		$this->make_token( self::GATEWAY, 'V1_HASH_LATEST_02', false );
+
+		[ , $subscription, $renewal ] = $this->make_subscription_with_renewal();
+		$subscription->update_meta_data( '_payuni_token_id', (string) $legacy->get_id() );
+		$subscription->save();
+
+		$this->assertSame( 'V1_HASH_LATEST_02', $this->card_hash( $renewal ) );
 	}
 
 	/**

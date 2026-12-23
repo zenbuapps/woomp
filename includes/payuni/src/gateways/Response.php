@@ -26,6 +26,17 @@ final class Response {
 	public const SUBSCRIPTION_GATEWAY_ID = 'payuni-credit-subscription';
 
 	/**
+	 * V1 定期定額訂閱「付款成功綁定的卡」meta key（issue #196）
+	 *
+	 * 刻意不用 `_payuni_token_id`：既有訂閱上可能早就有這個 key（來源不一，V3 也用它），
+	 * 若續扣第 1 層讀它，舊訂閱的續扣卡片會改變。新 key 只由 adopt_subscription_token() 寫入，
+	 * 沒有這個 key 的舊訂閱，續扣結果與修改前完全相同。
+	 *
+	 * @var string
+	 */
+	public const BOUND_TOKEN_META = '_payuni_v1_bound_token_id';
+
+	/**
 	 * 進入情境：build_request() 內同步呼叫（非 3D，同一個 PHP request）
 	 *
 	 * @var string
@@ -827,8 +838,9 @@ final class Response {
 	 * V1 定期定額付款成功後，採用這次付款的卡（issue #196）
 	 *
 	 * 1. 卡片屬於訂單客人時，在 payuni-credit-subscription 閘道內設為唯一預設卡。
-	 * 2. 綁到訂單（母單或續訂單）所屬訂閱的 `_payuni_token_id`，下次續扣用這張
-	 *    （見 Request::find_renewal_card_token() 第 1 層）。做法與 V3 的 TradeHandler::bind_token_to_subscriptions() 相同。
+	 * 2. 綁到訂單（母單或續訂單）所屬訂閱的 `_payuni_v1_bound_token_id`（BOUND_TOKEN_META），下次續扣用這張
+	 *    （見 Request::find_renewal_card_token() 第 1 層）。做法與 V3 的 TradeHandler::bind_token_to_subscriptions() 相同，
+	 *    但不寫、不讀訂閱上的 `_payuni_token_id`（維持原樣，V3 也繼續用它）。
 	 *
 	 * 卡片不屬於訂單客人時什麼都不做。沒有 WooCommerce Subscriptions 時只設預設卡。
 	 *
@@ -858,10 +870,10 @@ final class Response {
 			if ( ! $subscription instanceof \WC_Order ) {
 				continue;
 			}
-			if ( $token_id === (string) $subscription->get_meta( '_payuni_token_id' ) ) {
+			if ( $token_id === (string) $subscription->get_meta( self::BOUND_TOKEN_META ) ) {
 				continue;
 			}
-			$subscription->update_meta_data( '_payuni_token_id', $token_id );
+			$subscription->update_meta_data( self::BOUND_TOKEN_META, $token_id );
 			$last4 = \method_exists( $token, 'get_last4' ) ? (string) $token->get_last4() : '';
 			$subscription->add_order_note( "統一金流：續扣改用這次付款的卡（token #{$token_id}，末四碼 {$last4}，訂單 #{$order->get_id()}）" );
 			$subscription->save();

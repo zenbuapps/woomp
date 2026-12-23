@@ -192,8 +192,8 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 V1（`payuni-credit-subscription`）以前付款成功只把卡設成預設，不綁訂閱；續扣 `Request::get_card_hash()` 第一層用 `get_customer_default_token()`（不分閘道），客人有舊閘道 `cwtpfw` 的預設卡時永遠不成立，一律落到「最新一筆 V1 卡」。
 
 - **為什麼會有兩張預設卡**：WC 的 `set_users_default()`（`set_default(true)` + `save()` 也會呼叫）只處理**已註冊閘道**的 token（`get_tokens()` 以 `get_payment_gateway_ids()` 過濾），cwtpfw 外掛停用後它的預設標記清不掉，`get_customer_default_token()` 卻照樣讀得到。
-- **付款成功**（`Response::complete_paid_order()`）：卡是 V1 定期定額閘道、屬於訂單客人時呼叫 `adopt_subscription_token()`：`set_gateway_default_token()` 只在同一客人、同一閘道內設唯一預設（直接用 data store `set_default_status()`，不呼叫 `set_users_default()`，**其他閘道的預設標記一律不動**），再把 `_payuni_token_id` 綁到母單／續約單所屬訂閱（同 V3 `bind_token_to_subscriptions()`）。新卡由 `save_card_token()` 建立後同樣處理。其他閘道的 token 維持原本 `set_default(true)` + `save()`。
-- **續扣找卡**（`Request::find_renewal_card_token()`）：訂閱綁定的卡（同客人、V1 閘道）→ V1 閘道內的預設卡 → 最新一筆 V1 卡。沒綁卡的舊訂閱從第 2 層開始，與以前相同；唯一差別是「cwtpfw 與 V1 都是預設」時改用 V1 預設卡（以前落到最新一筆）。
+- **付款成功**（`Response::complete_paid_order()`）：卡是 V1 定期定額閘道、屬於訂單客人時呼叫 `adopt_subscription_token()`：`set_gateway_default_token()` 只在同一客人、同一閘道內設唯一預設（直接用 data store `set_default_status()`，不呼叫 `set_users_default()`，**其他閘道的預設標記一律不動**），再把卡綁到母單／續約單所屬訂閱的 **`_payuni_v1_bound_token_id`**（`Response::BOUND_TOKEN_META`）。**刻意不用 `_payuni_token_id`**：既有訂閱上可能早就有這個 key（staging #32832 就有），續扣若讀它，舊訂閱的扣款卡片會改變；V3 也繼續用 `_payuni_token_id`，兩者互不干擾。訂閱上的 `_payuni_token_id` 一律不讀不改。新卡由 `save_card_token()` 建立後同樣處理。其他閘道的 token 維持原本 `set_default(true)` + `save()`。
+- **續扣找卡**（`Request::find_renewal_card_token()`）：訂閱 `_payuni_v1_bound_token_id` 綁定的卡（同客人、V1 閘道）→ V1 閘道內的預設卡 → 最新一筆 V1 卡。沒有新 key 的舊訂閱從第 2 層開始，與以前相同；唯一差別是「cwtpfw 與 V1 都是預設」時改用 V1 預設卡（以前落到最新一筆）。
 - 沒有 WCS 時 `get_card_hash()` 照舊回空字串、綁訂閱略過。測試見 `PayuniV1SubscriptionTokenBindingTest`（含 WCS 排程續扣 hook 送出的 CreditHash 解密比對）。
 
 ### HPOS 相容性
