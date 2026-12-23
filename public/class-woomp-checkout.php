@@ -26,16 +26,89 @@ if ( ! class_exists( 'WooMP_Checkout' ) ) {
 		}
 
 		/**
-		 * 購物車轉跳結帳頁
+		 * 購物車轉跳結帳頁（一頁式結帳，issue #194）
+		 *
+		 * 同時掛在 `template_redirect` 與 `wp_head`：
+		 * - `template_redirect`：伺服器直接 302 到結帳頁，瀏覽器不用先等購物車頁做完。
+		 * - `wp_head`：只有 `template_redirect` 沒轉成（例如 header 已送出）才會跑到這裡，保留原本的 JS 轉址當備援。
+		 *
+		 * 用 `woomp_redirect_cart_to_checkout` filter 回 false 可關閉轉址。
+		 *
+		 * @return void
 		 */
 		public function redirect_cart_page_to_checkout() {
-			if ( is_cart() && WC()->cart->get_cart_contents_count() > 0 ) {
-				?>
-			<script>
-				window.location.href="<?php echo wc_get_checkout_url(); ?>"
-			</script>
-				<?php
+			if ( ! $this->should_redirect_cart_to_checkout() ) {
+				return;
 			}
+
+			$checkout_url = wc_get_checkout_url();
+
+			if ( 'template_redirect' === current_action() ) {
+				/**
+				 * header 是否已送出（已送出就無法 302，交給 wp_head 的 JS 備援）。測試用。
+				 *
+				 * @param bool $sent headers_sent() 的結果.
+				 */
+				if ( apply_filters( 'woomp_redirect_cart_to_checkout_headers_sent', headers_sent() ) ) {
+					return;
+				}
+				if ( wp_safe_redirect( $checkout_url ) ) {
+					/**
+					 * 測試用：回 false 不 exit。
+					 *
+					 * @param bool $exit 轉址後是否結束請求.
+					 */
+					if ( apply_filters( 'woomp_redirect_cart_to_checkout_exit', true ) ) {
+						exit;
+					}
+				}
+				return;
+			}
+
+			?>
+			<script>
+				window.location.href = <?php echo wp_json_encode( esc_url_raw( $checkout_url ) ); ?>;
+			</script>
+			<?php
+		}
+
+		/**
+		 * 目前請求是否要把購物車頁轉到結帳頁
+		 *
+		 * 條件與舊版相同（購物車頁、購物車不是空的），另外排除後台、AJAX、REST、cron、非 GET 請求，
+		 * 以及購物車頁與結帳頁是同一頁（避免無限轉址）。
+		 *
+		 * @return bool
+		 */
+		public function should_redirect_cart_to_checkout(): bool {
+			if ( is_admin() || wp_doing_ajax() || wp_doing_cron() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+				return false;
+			}
+
+			$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : 'GET';
+			if ( ! in_array( $method, [ 'GET', 'HEAD' ], true ) ) {
+				return false;
+			}
+
+			if ( ! function_exists( 'is_cart' ) || ! function_exists( 'WC' ) || ! is_cart() || is_checkout() ) {
+				return false;
+			}
+
+			$cart = WC()->cart;
+			if ( ! $cart || $cart->get_cart_contents_count() <= 0 ) {
+				return false;
+			}
+
+			if ( (int) wc_get_page_id( 'cart' ) === (int) wc_get_page_id( 'checkout' ) ) {
+				return false;
+			}
+
+			/**
+			 * 是否把購物車頁轉到結帳頁（一頁式結帳）。
+			 *
+			 * @param bool $redirect 預設 true.
+			 */
+			return (bool) apply_filters( 'woomp_redirect_cart_to_checkout', true );
 		}
 
 
@@ -516,7 +589,8 @@ if ( ! class_exists( 'WooMP_Checkout' ) ) {
 $checkout = new WooMP_Checkout();
 
 if ( get_option( 'wc_woomp_setting_mode', 1 ) === 'onepage' ) {
-	add_action( 'wp_head', [ $checkout, 'redirect_cart_page_to_checkout' ], 1 );
+	add_action( 'template_redirect', [ $checkout, 'redirect_cart_page_to_checkout' ], 1 );
+	add_action( 'wp_head', [ $checkout, 'redirect_cart_page_to_checkout' ], 1 ); // template_redirect 沒轉成時的 JS 備援.
 	add_action( 'woocommerce_before_checkout_form', [ $checkout, 'display_cart_in_checkout_page' ] );
 	add_filter( 'woocommerce_checkout_fields', [ $checkout, 'set_shipping_field' ], 10000 );
 	add_action( 'woocommerce_after_order_notes', [ $checkout, 'set_checkout_field' ] );
