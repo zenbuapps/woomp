@@ -154,7 +154,20 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 - **判斷「是否為結帳送出」**用 `RY_WT::is_checkout_submission()`（看 `woocommerce-process-checkout-nonce` 有沒有送上來），不要只靠 `did_action()`。
 - **寫入門市也要看本次物流**：`woocommerce_checkout_create_order` 掛的是 `RY_ECPay_Shipping::save_checkout_cvs_info()`，本次不是綠界超取就不寫門市（issue #142：宅配訂單帶著殘留 `CVSStoreID` 時，運送地址會被換成門市地址）。`save_cvs_info()` 本身不檢查物流，因為後台改門市（`RY_ECPay_Shipping_Response::map_redirect()`）的資料沒有 `shipping_method`，會直接呼叫它。
 
-**離島超商規則**：只有 `onepage`／`twopage` 模式會由 Woomp 管理離島（提供勾選欄位，並依運送區域的離島郵遞區號判斷能不能送）；`default` 模式一律放行，以 WC 運送區域設定為準（`WooMP_Checkout::get_island_cvs_error()`）。
+**離島超商規則**：只有 `onepage`／`twopage`／`onepage_v2` 模式會由 Woomp 管理離島（提供勾選欄位，並依運送區域的離島郵遞區號判斷能不能送）；`default` 模式一律放行，以 WC 運送區域設定為準（`WooMP_Checkout::get_island_cvs_error()`）。
+
+### 新版一頁式結帳（`onepage_v2`，issue #194）
+
+`wc_woomp_setting_mode` 新增 `onepage_v2`，舊站升級後維持原模式，不會自動切換。程式在 `WooMP_Checkout_V2`（`public/class-woomp-checkout-v2.php`），只有選這個模式時才掛 hook。
+
+- **購物車頁轉址**：`onepage`／`onepage_v2` 在 `template_redirect` 以 `wp_safe_redirect()` 轉到結帳頁（`WooMP_Checkout::should_redirect_cart_to_checkout()`：只轉 GET／HEAD、非後台／AJAX／REST／cron、購物車非空、購物車頁 ≠ 結帳頁）；`wp_head` 的 JS 轉址保留當備援。可用 `woomp_redirect_cart_to_checkout` filter 關閉。
+- **樣板**：`wc_get_template` priority 100（舊版攔截在 99）把 `checkout/form-checkout.php`、`payment.php`、`review-order.php` 換成 `woocommerce/checkout-v2/`；order-pay 不換。WC fragments 仍是 `.woocommerce-checkout-review-order-table` 與 `.woocommerce-checkout-payment`，版面沒有 `#order_review`。`woomp-checkout.js` 看到 `checkoutLayout === 'v2'` 時不搬移元素。
+- **第三方 hook 一律照原名呼叫**：`woocommerce_checkout_before/after_customer_details`、`checkout_billing`／`checkout_shipping`、`before/after_checkout_billing_form`、`before/after_order_notes`、`review_order_before/after_shipping`、`review_order_before/after_order_total`、`checkout_order_review`（暫時拿掉 WC 預設的 `woocommerce_order_review`／`woocommerce_checkout_payment` 避免重複輸出）、`review_order_before/after_submit`、`order_button_html` filter。`CheckoutV2Test` 的渲染測試檢查每個 hook 恰好觸發一次。
+- **數量 ±／移除**：`wc-ajax=woomp_checkout_cart_qty`，驗 nonce（`woomp_checkout_cart_qty`）、走 `woocommerce_update_cart_validation`、依庫存上限夾值；續訂／升降級／重新訂閱品項與 sold individually 商品鎖數量（`woomp_checkout_v2_item_qty_locked` filter）。
+- **先選運送方式**（`wc_woomp_setting_onepage_v2_ship_first`，預設關）：順序為聯絡 → 運送 → 地址 → 發票備註 → 付款。運送類型由 `get_shipping_kind()` 判斷（`local_pickup*`→pickup、`ry_ecpay_shipping_cvs*`／含 `cvs`→cvs，其餘 home；`woomp_checkout_v2_shipping_kind` filter）。門市自取／超商時 `relax_address_fields()`（`woocommerce_checkout_fields` priority 100000，晚於 RY 的 9999 與 Woomp 的 10000）把地址欄位改非必填，讀 POST 的 `shipping_method`，沒有才看 session。超商門市必選仍由 `validate_cvs_store()` 檢查。
+- **WC 版本**：外掛最低支援 WC 7.1，本機 wp-env 是 WC 11。版型用到新版 WC 才有的 API 要加 `method_exists`（`WC_Cart::get_item_product_name()` 是 11.4 才有，staging 的 WC 9.9.8 上曾 fatal）。
+- **佈景主題**：Blocksy 等主題會把 `form.checkout` 設成 grid、在 `checkout_before/after_customer_details` 與 `before/after_order_review` 包外框、用 `appearance: none` 自繪核取方塊。CSS 已固定表單為 block、卡片間距用相鄰選擇器，不依賴主題樣式；改 CSS 後要在 staging（Blocksy）看過。
+- **已知**：`includes/woomp-ecpay-invoice/src/templates/Checkout.php` 選公司發票時有 `Undefined array key "individual-invoice"` warning，任何模式都會發生，與本模式無關。
 
 ### 綠界超商條碼信件用 Code 39 圖片
 

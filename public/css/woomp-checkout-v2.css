@@ -1,0 +1,632 @@
+/**
+ * 新版一頁式結帳（issue #194）
+ * 後代選擇器用 .woomp-co.woomp-co 提高權重，蓋過佈景主題與 WooCommerce 的 .woocommerce form .form-row 等預設樣式。
+ * 桌機：左填資料＋付款、右訂單摘要（sticky）；手機：一欄，訂單摘要在最上面可收合。
+ *
+ * 佈景主題可覆寫的變數：
+ *   --woomp-co-accent  主色（選中框、主要按鈕），預設近黑
+ *   --woomp-co-radius  卡片圓角
+ *   --woomp-co-sticky-top  桌機訂單摘要距離頂端（有固定 header 時調大）
+ */
+
+body.woomp-checkout-v2 .entry-content > .woocommerce,
+body.woomp-checkout-v2 .wp-block-post-content > .woocommerce,
+body.woomp-checkout-v2 div.woocommerce {
+	max-width: 1160px;
+	margin-left: auto;
+	margin-right: auto;
+}
+
+.woomp-co.woomp-co {
+	--woomp-co-accent: #111827;
+	--woomp-co-ink: #111827;
+	--woomp-co-text: #374151;
+	--woomp-co-muted: #6b7280;
+	--woomp-co-line: #e5e7eb;
+	--woomp-co-soft: #f9fafb;
+	--woomp-co-card: #fff;
+	--woomp-co-danger: #dc2626;
+	--woomp-co-success: #16a34a;
+	--woomp-co-radius: 14px;
+	--woomp-co-sticky-top: 32px;
+	/* WooCommerce 表單欄位變數（woocommerce.css 的 .woocommerce form .form-row .input-text 用這些） */
+	--wc-form-border-color: var(--woomp-co-line);
+	--wc-form-border-radius: 10px;
+	--wc-form-border-width: 1px;
+	--wc-form-color-background: #fff;
+	--wc-form-color-text: var(--woomp-co-ink);
+	color: var(--woomp-co-text);
+	font-size: 15px;
+	line-height: 1.6;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	/* 有些佈景主題（例如 Blocksy）把 form.checkout 本身設成兩欄 grid，版面改由 .woomp-co__grid 負責 */
+	display: block !important;
+	float: none !important;
+	width: 100% !important;
+	max-width: 100% !important;
+	grid-template-columns: none !important;
+	grid-template-areas: none !important;
+}
+.woomp-co.woomp-co *,
+.woomp-co.woomp-co *::before,
+.woomp-co.woomp-co *::after { box-sizing: border-box; }
+
+.woomp-co__grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 400px;
+	grid-template-areas: "main aside";
+	gap: 32px;
+	align-items: start;
+}
+.woomp-co__main { grid-area: main; display: grid; gap: 20px; min-width: 0; counter-reset: woomp-step; }
+.woomp-co__aside { grid-area: aside; position: sticky; top: var(--woomp-co-sticky-top); min-width: 0; }
+body.admin-bar .woomp-co__aside { top: calc(var(--woomp-co-sticky-top) + 32px); }
+
+.woomp-co__card {
+	background: var(--woomp-co-card);
+	border: 1px solid var(--woomp-co-line);
+	border-radius: var(--woomp-co-radius);
+	padding: 28px;
+	box-shadow: 0 1px 2px rgba(17, 24, 39, .04);
+}
+
+.woomp-co.woomp-co h2.woomp-co__title {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin: 0 0 20px;
+	padding: 0;
+	font-size: 18px;
+	font-weight: 600;
+	line-height: 1.4;
+	letter-spacing: .01em;
+	color: var(--woomp-co-ink);
+	border: 0;
+	text-transform: none;
+}
+/* 步驟編號自動算：沒出現的步驟（虛擬商品沒有運送、自取／超商沒有地址）不佔號 */
+.woomp-co__num {
+	display: inline-grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	border-radius: 50%;
+	background: var(--woomp-co-accent);
+	color: #fff;
+	font-size: 13px;
+	font-weight: 600;
+	flex: none;
+}
+.woomp-co__main .woomp-co__step:not([hidden]) .woomp-co__num::before { counter-increment: woomp-step; content: counter(woomp-step); }
+
+/* ---- 欄位 ---- */
+.woomp-co.woomp-co #customer_details { display: block; width: auto; margin: 0; float: none; }
+.woomp-co.woomp-co #customer_details::before,
+.woomp-co.woomp-co #customer_details::after { display: none; }
+.woomp-co.woomp-co .woocommerce-billing-fields > h3,
+.woomp-co.woomp-co .woocommerce-additional-fields > h3 { display: none; }
+.woomp-co.woomp-co .woocommerce-billing-fields__field-wrapper,
+.woomp-co.woomp-co .woocommerce-shipping-fields__field-wrapper,
+.woomp-co.woomp-co .woocommerce-additional-fields__field-wrapper {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	column-gap: 16px;
+}
+.woomp-co.woomp-co .form-row {
+	grid-column: 1 / -1;
+	margin: 0 0 16px;
+	padding: 0;
+	width: auto;
+	float: none;
+}
+.woomp-co.woomp-co .form-row.form-row-first { grid-column: 1; }
+.woomp-co.woomp-co .form-row.form-row-last { grid-column: 2; }
+.woomp-co.woomp-co .form-row label {
+	display: block;
+	margin: 0 0 6px;
+	font-size: 14px;
+	font-weight: 500;
+	color: var(--woomp-co-ink);
+	line-height: 1.5;
+}
+.woomp-co.woomp-co .form-row label.checkbox,
+.woomp-co.woomp-co .form-row label.woocommerce-form__label-for-checkbox { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.woomp-co.woomp-co .form-row .required { color: var(--woomp-co-danger); text-decoration: none; border: 0; }
+.woomp-co.woomp-co .form-row .optional { color: var(--woomp-co-muted); font-weight: 400; }
+.woomp-co.woomp-co input.input-text,
+.woomp-co.woomp-co textarea,
+.woomp-co.woomp-co select,
+.woomp-co.woomp-co .form-row .input-text,
+.woomp-co.woomp-co .form-row select,
+.woomp-co.woomp-co .select2-container .select2-selection--single {
+	width: 100%;
+	min-height: 46px;
+	border: 1px solid var(--woomp-co-line);
+	border-radius: 10px;
+	background-color: #fff;
+	color: var(--woomp-co-ink);
+	font-size: 15px;
+	box-shadow: none;
+	transition: border-color .15s, box-shadow .15s;
+}
+.woomp-co.woomp-co input.input-text,
+.woomp-co.woomp-co textarea,
+.woomp-co.woomp-co .form-row .input-text { padding: 10px 14px; }
+.woomp-co.woomp-co select,
+.woomp-co.woomp-co .form-row select { padding: 8px 36px 8px 14px; }
+.woomp-co.woomp-co textarea,
+.woomp-co.woomp-co .form-row textarea.input-text { min-height: 0; height: 96px; }
+.woomp-co.woomp-co input.input-text:focus,
+.woomp-co.woomp-co textarea:focus,
+.woomp-co.woomp-co select:focus,
+.woomp-co.woomp-co .form-row .input-text:focus,
+.woomp-co.woomp-co .form-row select:focus {
+	border-color: var(--woomp-co-accent);
+	outline: 0;
+	box-shadow: 0 0 0 3px rgba(17, 24, 39, .12);
+}
+/* 下拉選單（select2）只在外層 .select2-selection 畫框，內層 .select2-selection__rendered 不畫，避免兩圈框（issue #194 留言二） */
+.woomp-co.woomp-co .select2-container .select2-selection--single { height: 46px; display: flex; align-items: center; }
+.woomp-co.woomp-co .select2-container .select2-selection--single .select2-selection__rendered {
+	flex: 1;
+	height: 44px;
+	line-height: 44px !important;
+	padding: 0 36px 0 14px !important;
+	margin: 0 !important;
+	border: 0 !important;
+	border-radius: 0 !important;
+	background: transparent !important;
+	box-shadow: none !important;
+	color: var(--woomp-co-ink);
+}
+.woomp-co.woomp-co .select2-container .select2-selection--single .select2-selection__arrow { height: 44px; right: 8px; }
+.woomp-co.woomp-co .select2-container--focus .select2-selection--single,
+.woomp-co.woomp-co .select2-container--open .select2-selection--single { border-color: var(--woomp-co-accent); }
+.woomp-co.woomp-co .woocommerce-invalid input.input-text,
+.woomp-co.woomp-co .woocommerce-invalid select,
+.woomp-co.woomp-co .woocommerce-invalid .select2-selection { border-color: var(--woomp-co-danger); }
+.woomp-co.woomp-co .woocommerce-additional-fields,
+.woomp-co.woomp-co .woocommerce-account-fields { margin-top: 4px; }
+.woomp-co.woomp-co .woocommerce-account-fields .create-account { margin: 0; }
+.woomp-co.woomp-co #ship-to-different-address { margin: 4px 0 14px; padding: 0; font-size: 14px; font-weight: 400; border: 0; }
+.woomp-co.woomp-co #ship-to-different-address label { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; color: var(--woomp-co-text); cursor: pointer; }
+.woomp-co.woomp-co a { color: var(--woomp-co-ink); text-underline-offset: 3px; }
+.woomp-co.woomp-co input[type="radio"],
+/* 用原生核取方塊／圓鈕：有些佈景主題（例如 Blocksy）用 appearance: none 自己畫，框線顏色在白底上幾乎看不見 */
+.woomp-co.woomp-co input[type="checkbox"],
+.woomp-co.woomp-co input[type="radio"] {
+	appearance: auto;
+	-webkit-appearance: auto;
+	accent-color: var(--woomp-co-accent);
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	flex: none;
+	border: 0;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+}
+.woomp-co.woomp-co input[type="checkbox"]::before,
+.woomp-co.woomp-co input[type="checkbox"]::after,
+.woomp-co.woomp-co input[type="radio"]::before,
+.woomp-co.woomp-co input[type="radio"]::after { content: none; display: none; }
+/* select2 初始化時依原本 select 的寬度寫死 inline width，佈景主題讓 select 變窄時會跟著變窄 */
+.woomp-co.woomp-co .form-row .select2-container { width: 100% !important; }
+
+/* 只有台灣一個選項的國家欄、Woomp 的離島設定欄、金流的隱藏欄位：不顯示（值照常送出） */
+.woomp-co.woomp-co #billing_country_field,
+.woomp-co.woomp-co #billing_island_none_field,
+.woomp-co.woomp-co .form-row.hidden { display: none !important; }
+
+/* Woomp 縣市鄉鎮下拉（twzipcode） */
+.woomp-co.woomp-co .form-row .woocommerce-input-wrapper { display: block; width: 100%; }
+.woomp-co.woomp-co select[name="county"],
+.woomp-co.woomp-co select[name="district"],
+.woomp-co.woomp-co input[name="zipcode"] { width: 100%; }
+.woomp-co.woomp-co input[name="zipcode"] {
+	min-height: 46px;
+	padding: 10px 14px;
+	border: 1px solid var(--woomp-co-line);
+	border-radius: 10px;
+	background: #fff;
+	font-size: 15px;
+}
+
+/* ---- 付款方式 ---- */
+.woomp-co.woomp-co #payment { background: transparent; border: 0; border-radius: 0; padding: 0; margin: 0; }
+.woomp-co.woomp-co #payment ul.payment_methods {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	display: grid;
+	gap: 10px;
+}
+.woomp-co.woomp-co #payment ul.payment_methods::before,
+.woomp-co.woomp-co #payment ul.payment_methods::after { display: none; }
+.woomp-co.woomp-co #payment ul.payment_methods > li.wc_payment_method {
+	position: relative;
+	border: 1px solid var(--woomp-co-line);
+	border-radius: 12px;
+	padding: 14px 16px;
+	margin: 0;
+	background: #fff;
+	line-height: 1.5;
+	transition: border-color .15s, box-shadow .15s, background-color .15s;
+}
+.woomp-co.woomp-co #payment ul.payment_methods > li.wc_payment_method:hover { border-color: #d1d5db; }
+.woomp-co.woomp-co #payment ul.payment_methods > li.wc_payment_method:has(> input:checked) {
+	border-color: var(--woomp-co-accent);
+	box-shadow: 0 0 0 1px var(--woomp-co-accent);
+}
+.woomp-co.woomp-co #payment ul.payment_methods > li > input.input-radio { position: absolute; top: 17px; left: 16px; }
+.woomp-co.woomp-co #payment ul.payment_methods > li > label {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin: 0;
+	padding: 0 0 0 30px !important;
+	min-height: 24px;
+	font-size: 15px;
+	font-weight: 500;
+	color: var(--woomp-co-ink);
+	cursor: pointer;
+}
+.woomp-co.woomp-co #payment ul.payment_methods > li > label img { max-height: 24px; width: auto; margin: 0 0 0 auto; float: none; }
+.woomp-co.woomp-co #payment div.payment_box {
+	background: var(--woomp-co-soft);
+	border-radius: 10px;
+	margin: 12px 0 2px;
+	padding: 16px;
+	font-size: 14px;
+	color: var(--woomp-co-text);
+}
+.woomp-co.woomp-co #payment div.payment_box::before { display: none; }
+.woomp-co.woomp-co #payment div.payment_box p:last-child { margin-bottom: 0; }
+.woomp-co.woomp-co #payment div.payment_box fieldset { border: 0; margin: 0; padding: 0; }
+.woomp-co__free { margin: 0; color: var(--woomp-co-muted); }
+
+/* ---- 送出 ---- */
+.woomp-co.woomp-co .woomp-co__place { margin: 22px 0 0; padding: 0; float: none; width: auto; }
+.woomp-co.woomp-co .woocommerce-terms-and-conditions-wrapper {
+	font-size: 13px;
+	line-height: 1.7;
+	color: var(--woomp-co-muted);
+	margin-bottom: 16px;
+}
+.woomp-co.woomp-co .woocommerce-terms-and-conditions-wrapper p { margin: 0 0 8px; }
+.woomp-co.woomp-co #place_order {
+	display: block;
+	width: 100%;
+	min-height: 54px;
+	margin: 0;
+	padding: 0 20px;
+	border-radius: 12px;
+	font-size: 17px;
+	font-weight: 600;
+	letter-spacing: .04em;
+	background: var(--woomp-co-accent);
+	color: #fff;
+	border: 0;
+	float: none;
+	cursor: pointer;
+	transition: opacity .15s;
+}
+.woomp-co.woomp-co #place_order:hover { opacity: .9; }
+.woomp-co.woomp-co #place_order:focus-visible { outline: 3px solid rgba(17, 24, 39, .25); outline-offset: 2px; }
+
+/* ---- 訂單摘要 ---- */
+.woomp-co__toggle { display: none; }
+.woomp-co.woomp-co .woomp-co__summary { padding: 24px; background: var(--woomp-co-soft); }
+.woomp-co.woomp-co .woomp-co__summary .woomp-co__title { margin-bottom: 8px; }
+.woomp-sum table,
+.woomp-co.woomp-co .woomp-sum table.shop_table { width: 100%; border: 0; border-radius: 0; margin: 0; border-collapse: collapse; background: transparent; table-layout: auto; }
+.woomp-sum th,
+.woomp-sum td { border: 0; background: transparent; padding: 0; }
+.woomp-sum__items tr + tr td { border-top: 1px solid var(--woomp-co-line); }
+.woomp-sum__items td { padding: 14px 0; vertical-align: top; }
+.woomp-sum__thumb { width: 72px; position: relative; padding-right: 14px !important; }
+.woomp-sum__thumb-img { display: block; position: relative; }
+.woomp-sum__thumb img {
+	display: block;
+	width: 58px;
+	height: 58px;
+	max-width: none;
+	object-fit: cover;
+	border-radius: 10px;
+	border: 1px solid var(--woomp-co-line);
+	background: #fff;
+}
+.woomp-sum__name { font-size: 15px; font-weight: 500; color: var(--woomp-co-ink); line-height: 1.45; }
+.woomp-sum__name a { text-decoration: none; }
+.woomp-sum__info .variation,
+.woomp-sum__info dl { margin: 4px 0 0; font-size: 13px; color: var(--woomp-co-muted); }
+.woomp-sum__info dl dt,
+.woomp-sum__info dl dd,
+.woomp-sum__info dl dd p { display: inline; margin: 0; }
+.woomp-sum__price { text-align: right; white-space: nowrap; font-size: 15px; color: var(--woomp-co-ink); padding-left: 10px !important; font-variant-numeric: tabular-nums; }
+.woomp-sum__price .subscription-details { display: block; font-size: 12px; color: var(--woomp-co-muted); white-space: normal; }
+.woomp-sum__ctl { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
+.woomp-sum__qty { font-size: 13px; color: var(--woomp-co-muted); }
+.woomp-step {
+	display: inline-flex;
+	align-items: center;
+	border: 1px solid var(--woomp-co-line);
+	border-radius: 999px;
+	height: 32px;
+	overflow: hidden;
+	background: #fff;
+}
+.woomp-co.woomp-co .woomp-step__btn {
+	width: 32px;
+	height: 30px;
+	min-height: 0;
+	padding: 0;
+	margin: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--woomp-co-ink);
+	font-size: 16px;
+	line-height: 1;
+	cursor: pointer;
+	box-shadow: none;
+}
+.woomp-co.woomp-co .woomp-step__btn:disabled { color: #d1d5db; cursor: default; }
+.woomp-co.woomp-co .woomp-step__btn:not(:disabled):hover { background: var(--woomp-co-soft); }
+.woomp-step__val { min-width: 26px; text-align: center; font-size: 14px; color: var(--woomp-co-ink); font-variant-numeric: tabular-nums; }
+.woomp-co.woomp-co .woomp-sum__remove {
+	min-height: 0;
+	padding: 0;
+	margin: 0;
+	border: 0;
+	background: none;
+	color: var(--woomp-co-muted);
+	font-size: 13px;
+	font-weight: 400;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+	cursor: pointer;
+	box-shadow: none;
+}
+.woomp-co.woomp-co .woomp-sum__remove:hover { color: var(--woomp-co-danger); background: none; }
+.woomp-sum.is-busy { opacity: .55; pointer-events: none; }
+
+.woomp-sum__totals { margin-top: 4px !important; border-top: 1px solid var(--woomp-co-line) !important; }
+.woomp-sum__totals th,
+.woomp-sum__totals td {
+	padding: 10px 0 0 !important;
+	font-size: 14px;
+	font-weight: 400;
+	color: var(--woomp-co-text);
+	vertical-align: top;
+	text-align: left;
+}
+.woomp-sum__totals td { text-align: right; font-variant-numeric: tabular-nums; }
+.woomp-sum__totals tr:first-child th,
+.woomp-sum__totals tr:first-child td { padding-top: 14px !important; }
+.woomp-sum__totals tr.woomp-sum__total th,
+.woomp-sum__totals tr.woomp-sum__total td {
+	padding-top: 16px !important;
+	font-size: 18px;
+	font-weight: 600;
+	color: var(--woomp-co-ink);
+}
+.woomp-sum__totals tr.woomp-sum__total td strong { font-weight: 600; }
+.woomp-sum__totals tr.recurring-totals th {
+	padding-top: 18px !important;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--woomp-co-muted);
+}
+.woomp-sum__totals tr.recurring-total th,
+.woomp-sum__totals tr.recurring-total td { font-size: 14px; }
+.woomp-sum__totals .first-payment-date,
+.woomp-sum__totals small { display: block; font-size: 12px; color: var(--woomp-co-muted); font-weight: 400; }
+.woomp-sum__totals .woocommerce-remove-coupon { font-size: 12px; margin-left: 6px; color: var(--woomp-co-muted); }
+/* 摘要裡的運送方式（沒開「先選運送方式」時） */
+.woomp-sum__totals tr.woocommerce-shipping-totals td { text-align: right; }
+.woomp-sum__totals ul#shipping_method { list-style: none; margin: 0; padding: 0; text-align: left; }
+.woomp-sum__totals ul#shipping_method li { margin: 0 0 6px; padding: 0; display: flex; align-items: center; gap: 8px; }
+.woomp-sum__totals ul#shipping_method li input { margin: 0; }
+.woomp-sum__totals ul#shipping_method li label { margin: 0; font-size: 14px; }
+.woomp-sum__totals tr.woocommerce-shipping-totals th { white-space: nowrap; padding-right: 12px !important; }
+.woomp-sum__totals tr.choose_cvs th { white-space: nowrap; padding-right: 12px !important; }
+.woomp-sum__totals tr.choose_cvs td { text-align: left; }
+
+.woomp-co__coupon { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--woomp-co-line); }
+.woomp-co__coupon label { display: block; font-size: 13px; font-weight: 500; color: var(--woomp-co-ink); margin: 0 0 6px; }
+.woomp-co__coupon-row { display: flex; gap: 8px; }
+.woomp-co.woomp-co .woomp-co__coupon-row input.input-text { min-height: 42px; height: 42px; flex: 1; min-width: 0; }
+.woomp-co.woomp-co .woomp-co__coupon-apply {
+	min-height: 42px;
+	height: 42px;
+	margin: 0;
+	padding: 0 18px;
+	border-radius: 10px;
+	background: #fff;
+	color: var(--woomp-co-ink);
+	border: 1px solid var(--woomp-co-ink);
+	font-size: 14px;
+	font-weight: 500;
+	white-space: nowrap;
+	cursor: pointer;
+	box-shadow: none;
+}
+.woomp-co.woomp-co .woomp-co__coupon-apply:hover { background: var(--woomp-co-ink); color: #fff; }
+.woomp-co__coupon-msg { font-size: 13px; margin-top: 6px; }
+.woomp-co__coupon-msg:empty { display: none; }
+.woomp-co__coupon-msg.is-error { color: var(--woomp-co-danger); }
+.woomp-co__coupon-msg.is-ok { color: var(--woomp-co-success); }
+
+/* 訂閱外掛「可選訂閱方案」等掛在 woocommerce_checkout_order_review 的區塊 */
+.woomp-co__summary > .wcsatt-options-cart,
+.woomp-co__summary > .wcsatt-add-cart-to-subscription-wrapper { margin-top: 16px; font-size: 14px; }
+
+/* ---- 先選運送方式 ---- */
+.woomp-co.woomp-co #customer_details.woomp-co__details { display: block; }
+/* 步驟卡片間距用相鄰選擇器：佈景主題可能在 checkout_before/after_customer_details 包一層（例如 Blocksy 的 .ct-customer-details），grid gap 會失效 */
+.woomp-co.woomp-co .woomp-co__details .woomp-co__step + .woomp-co__step { margin-top: 20px; }
+.woomp-co--ship-first[data-ship-mode="pickup"] .woomp-co__step--addr,
+.woomp-co--ship-first[data-ship-mode="cvs"] .woomp-co__step--addr,
+.woomp-co--ship-first[data-ship-mode="none"] .woomp-co__step--addr { display: none; }
+.woomp-co.woomp-co .woomp-co__ship-table { width: 100%; margin: 0; border: 0; border-collapse: collapse; background: transparent; }
+.woomp-co.woomp-co .woomp-co__ship-table th,
+.woomp-co.woomp-co .woomp-co__ship-table td { display: block; padding: 0; border: 0; background: transparent; text-align: left; }
+.woomp-co.woomp-co .woomp-co__ship-table tr { display: block; }
+.woomp-co.woomp-co .woomp-co__ship-table tr.woocommerce-shipping-totals > th { display: none; }
+.woomp-co.woomp-co .woomp-co__ship ul#shipping_method { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.woomp-co.woomp-co .woomp-co__ship ul#shipping_method li {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin: 0;
+	padding: 14px 16px;
+	border: 1px solid var(--woomp-co-line);
+	border-radius: 12px;
+	background: #fff;
+	text-align: left;
+	transition: border-color .15s, box-shadow .15s;
+}
+.woomp-co.woomp-co .woomp-co__ship ul#shipping_method li:hover { border-color: #d1d5db; }
+.woomp-co.woomp-co .woomp-co__ship ul#shipping_method li:has(input:checked) { border-color: var(--woomp-co-accent); box-shadow: 0 0 0 1px var(--woomp-co-accent); }
+.woomp-co.woomp-co .woomp-co__ship ul#shipping_method li input.shipping_method { position: static; opacity: 1; margin: 0; flex: none; appearance: auto; -webkit-appearance: radio; }
+.woomp-co.woomp-co .woomp-co__ship ul#shipping_method li label {
+	flex: 1;
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px 12px;
+	margin: 0;
+	padding: 0;
+	font-size: 15px;
+	font-weight: 500;
+	color: var(--woomp-co-ink);
+	cursor: pointer;
+}
+/* 整張卡都可以點 */
+.woomp-co.woomp-co .woomp-co__ship ul#shipping_method li label::after { content: ""; position: absolute; inset: 0; }
+.woomp-co.woomp-co .woomp-co__ship ul#shipping_method li .fee-tag { position: relative; z-index: 1; }
+.woomp-co.woomp-co .woomp-co__ship .woocommerce-shipping-destination,
+.woomp-co.woomp-co .woomp-co__ship .woocommerce-shipping-calculator { display: none; }
+/* 超商「選擇超商門市」（RY 綠界／藍新／速買配、PayNow） */
+.woomp-co.woomp-co .woomp-co__ship tr.choose_cvs { display: block; margin-top: 14px; }
+.woomp-co.woomp-co .woomp-co__ship tr.choose_cvs th { display: none; }
+.woomp-co.woomp-co .woomp-co__ship tr.choose_cvs td { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.woomp-co.woomp-co .woomp-co__ship tr.choose_cvs .button,
+.woomp-co.woomp-co .woomp-sum__totals tr.choose_cvs .button {
+	min-height: 44px;
+	padding: 0 20px;
+	border-radius: 10px;
+	background: var(--woomp-co-accent);
+	color: #fff;
+	border: 0;
+	font-size: 15px;
+	cursor: pointer;
+}
+.woomp-co.woomp-co .woomp-co__ship tr.choose_cvs .show_choose_cvs_name br { display: none; }
+.woomp-co.woomp-co .woomp-co__ship tr.choose_cvs .show_choose_cvs_name { font-size: 14px; color: var(--woomp-co-ink); }
+.woomp-co__ship-note { display: none; margin: 14px 0 0; padding: 12px 14px; border-radius: 10px; background: var(--woomp-co-soft); font-size: 14px; color: var(--woomp-co-text); }
+.woomp-co--ship-first[data-ship-mode="pickup"] .woomp-co__ship-note[data-for="pickup"],
+.woomp-co--ship-first[data-ship-mode="cvs"] .woomp-co__ship-note[data-for="cvs"] { display: block; }
+.woomp-co.woomp-co .woomp-co__invoice:empty { display: none; }
+.woomp-co__contact .woocommerce-billing-fields__field-wrapper { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
+.woomp-sum__totals tr.woomp-sum__ship td { white-space: nowrap; }
+
+/* ---- 表單上方（登入、提示） ---- */
+body.woomp-checkout-v2 .woocommerce-form-login-toggle .woocommerce-info,
+body.woomp-checkout-v2 .woocommerce-notices-wrapper .woocommerce-info { border-radius: 12px; }
+body.woomp-checkout-v2 form.woocommerce-form-login { max-width: 560px; border-radius: 12px; }
+body.woomp-checkout-v2 .woocommerce-NoticeGroup-checkout { grid-column: 1 / -1; }
+
+/* ---- 手機、平板 ---- */
+@media (max-width: 960px) {
+	.woomp-co__grid {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-areas: "aside" "main";
+		gap: 16px;
+	}
+	.woomp-co__aside,
+	body.admin-bar .woomp-co__aside { position: static; }
+	.woomp-co__card { padding: 20px 16px; border-radius: 12px; }
+	.woomp-co.woomp-co .woomp-co__summary { padding: 4px 16px 18px; border-top-left-radius: 0; border-top-right-radius: 0; border-top: 0; }
+	.woomp-co.woomp-co .woomp-co__summary .woomp-co__title { display: none; }
+	.woomp-co.woomp-co .woomp-co__toggle {
+		display: flex;
+		width: 100%;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		min-height: 56px;
+		margin: 0;
+		padding: 0 16px;
+		border: 1px solid var(--woomp-co-line);
+		border-radius: 12px;
+		background: var(--woomp-co-soft);
+		color: var(--woomp-co-ink);
+		font-size: 15px;
+		font-weight: 500;
+		text-align: left;
+		cursor: pointer;
+		box-shadow: none;
+	}
+	.woomp-co__toggle-label::after {
+		content: "";
+		display: inline-block;
+		width: 7px;
+		height: 7px;
+		margin-left: 10px;
+		border-right: 1.5px solid currentColor;
+		border-bottom: 1.5px solid currentColor;
+		transform: translateY(-3px) rotate(45deg);
+		transition: transform .2s;
+	}
+	.woomp-co.woomp-co .woomp-co__toggle[aria-expanded="true"] { border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom-color: transparent; }
+	.woomp-co__toggle[aria-expanded="true"] .woomp-co__toggle-label::after { transform: translateY(1px) rotate(-135deg); }
+	.woomp-co__toggle-total { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+	.woomp-co__aside:not(.is-open) .woomp-co__summary { display: none; }
+	.woomp-co.woomp-co h2.woomp-co__title { font-size: 17px; margin-bottom: 16px; }
+}
+@media (max-width: 560px) {
+	.woomp-co.woomp-co .woocommerce-billing-fields__field-wrapper,
+	.woomp-co.woomp-co .woocommerce-shipping-fields__field-wrapper,
+	.woomp-co.woomp-co .woocommerce-additional-fields__field-wrapper,
+	.woomp-co__contact .woocommerce-billing-fields__field-wrapper { grid-template-columns: 1fr; }
+	.woomp-co.woomp-co .form-row.form-row-first,
+	.woomp-co.woomp-co .form-row.form-row-last { grid-column: 1 / -1; }
+	/* iOS 小於 16px 會自動放大 */
+	.woomp-co.woomp-co input.input-text,
+	.woomp-co.woomp-co select,
+	.woomp-co.woomp-co textarea { font-size: 16px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.woomp-co.woomp-co *,
+	.woomp-co.woomp-co *::before,
+	.woomp-co.woomp-co *::after { transition: none !important; }
+}
+
+/* 摘要裡的運送方式單選、超商選店按鈕：不跟著佈景主題放大 */
+.woomp-co.woomp-co .woomp-sum__totals ul#shipping_method li input[type="radio"] { width: 16px; height: 16px; transform: none; }
+.woomp-co.woomp-co .woomp-sum__totals tr.choose_cvs .button { min-height: 38px; padding: 0 14px; font-size: 14px; white-space: nowrap; }
+.woomp-co.woomp-co .woomp-sum__totals th,
+.woomp-co.woomp-co .woomp-sum__totals td { border: 0 !important; }
+.woomp-co.woomp-co .woomp-co__ship .woomp-ship-price { font-weight: 500; color: var(--woomp-co-ink); white-space: nowrap; }
+.woomp-co.woomp-co .woomp-co__ship .woomp-ship-price .woocommerce-Price-amount { font-weight: inherit; }
+
+/* 佈景主題在 checkout_before/after_order_review 包的外框（例如 Blocksy 的 .ct-order-review），摘要卡片已有自己的外框 */
+.woomp-co.woomp-co .woomp-co__summary .ct-order-review,
+.woomp-co.woomp-co .woomp-co__summary > :has(.woocommerce-checkout-review-order-table) {
+	border: 0;
+	padding: 0;
+	margin: 0;
+	background: none;
+	box-shadow: none;
+}
+.woomp-co.woomp-co .woomp-sum__totals { border: 0 !important; }

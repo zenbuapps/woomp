@@ -383,6 +383,15 @@
 		$("#wc_woomp_setting_mode_twopage_message").parent().parent().hide();
 	}
 
+	// 「先選運送方式」只有新版一頁式結帳才顯示（issue #194）
+	function toggleOnepageV2Options() {
+		$("#wc_woomp_setting_onepage_v2_ship_first")
+			.closest("tr")
+			.toggle($("#wc_woomp_setting_mode").val() === "onepage_v2");
+	}
+	$("#wc_woomp_setting_mode").on("change", toggleOnepageV2Options);
+	toggleOnepageV2Options();
+
 	// 判斷設定頁免運標籤選項顯示
 	$("#wc_woomp_setting_free_shipping_hint").change(function () {
 		if ($(this).is(":checked")) {

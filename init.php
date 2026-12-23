@@ -151,10 +151,7 @@ run_woomp();
  *
  * @return string The new Template file path.
  */
-if ( get_option( 'wc_woomp_setting_mode', 1 ) === 'onepage' || get_option(
-	'wc_woomp_setting_mode',
-	1
-) === 'twopage' ) {
+if ( in_array( get_option( 'wc_woomp_setting_mode', 1 ), [ 'onepage', 'twopage', 'onepage_v2' ], true ) ) {
 	add_filter( 'wc_get_template', 'intercept_wc_template', 99, 3 );
 	function intercept_wc_template( $template, $template_name, $template_path ) {
 		$template_directory = trailingslashit( plugin_dir_path( __FILE__ ) ) . 'woocommerce/';
