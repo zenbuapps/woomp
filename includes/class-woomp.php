@@ -133,6 +133,7 @@ final class Woomp {
 		 */
 		require_once plugin_dir_path( __DIR__ ) . 'public/class-woomp-public.php';
 		require_once plugin_dir_path( __DIR__ ) . 'public/class-woomp-checkout.php';
+		require_once plugin_dir_path( __DIR__ ) . 'public/class-woomp-checkout-v2.php';
 		require_once plugin_dir_path( __DIR__ ) . 'public/class-woomp-order.php';
 		require_once plugin_dir_path( __DIR__ ) . 'public/class-woomp-product.php';
 

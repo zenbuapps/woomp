@@ -390,14 +390,20 @@ jQuery(function ($) {
 	}
 
 	$(document).ready(function () {
+		// 新版一頁式（issue #194）：版面由 woomp-checkout-v2.js 處理，這裡不搬動購物車、付款區與送出按鈕
+		var isV2 = woomp_checkout_params.checkoutLayout === "v2";
 		if (woomp_checkout_params.enableWoomp === "yes") {
 			setBillingShippingFieldsSync();
-			setUpdateCart();
-			setCheckoutButtonToBottom();
+			if (!isV2) {
+				setUpdateCart();
+				setCheckoutButtonToBottom();
+			}
 			changeFieldsDisplayByShippingMethod();
 			setFunctionForTaiwan();
 			setIslandCvsNotification();
-			setFreeCart();
+			if (!isV2) {
+				setFreeCart();
+			}
 		}
 		if (woomp_checkout_params.enableCountryToTop === "yes") {
 			setCountryToTop();

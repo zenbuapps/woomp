@@ -108,10 +108,12 @@ class Woomp_Public {
 				'woomp_checkout',
 				'woomp_checkout_params',
 				[
-					'enableWoomp'                 => ( get_option( 'wc_woomp_setting_mode', 1 ) === 'onepage' || get_option( 'wc_woomp_setting_mode', 1 ) === 'twopage' ) ? 'yes' : '',
+					'enableWoomp'                 => in_array( get_option( 'wc_woomp_setting_mode', 1 ), [ 'onepage', 'twopage', 'onepage_v2' ], true ) ? 'yes' : '',
+					'checkoutLayout'              => ( get_option( 'wc_woomp_setting_mode', 1 ) === 'onepage_v2' ) ? 'v2' : '',
 					'enableTwoPage'               => ( get_option( 'wc_woomp_setting_mode', 1 ) === 'twopage' ) ? 'yes' : '',
 					'enableTwAddress'             => get_option( 'wc_woomp_setting_tw_address' ),
-					'enableCountryToTop'          => get_option( 'wc_woomp_setting_billing_country_pos' ),
+					// 新版一頁式沒有 #order_review，國家欄也藏起來，不搬位置.
+					'enableCountryToTop'          => ( get_option( 'wc_woomp_setting_mode', 1 ) === 'onepage_v2' ) ? '' : get_option( 'wc_woomp_setting_billing_country_pos' ),
 					'enableCheckoutLoginReminder' => get_option( 'woocommerce_enable_checkout_login_reminder', true ),
 					'enableCoupons'               => get_option( 'woocommerce_enable_coupons', true ),
 					'wcGetCheckoutUrl'            => wc_get_checkout_url(),

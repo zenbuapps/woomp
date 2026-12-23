@@ -282,14 +282,14 @@ if ( ! class_exists( 'WooMP_Checkout' ) ) {
 		}
 
 		/**
-		 * 是否為 Woomp 結帳模式（onepage／twopage）
+		 * 是否為 Woomp 結帳模式（onepage／twopage／onepage_v2）
 		 *
-		 * 只有這兩種模式會提供「寄送到離島區域」勾選欄位與台灣縣市選單，由 Woomp 管理離島運送。
+		 * 只有這些模式會提供「寄送到離島區域」勾選欄位與台灣縣市選單，由 Woomp 管理離島運送。
 		 *
 		 * @return bool
 		 */
 		public static function is_woomp_checkout_mode(): bool {
-			return in_array( get_option( 'wc_woomp_setting_mode', 1 ), [ 'onepage', 'twopage' ], true );
+			return in_array( get_option( 'wc_woomp_setting_mode', 1 ), [ 'onepage', 'twopage', 'onepage_v2' ], true );
 		}
 
 		/**
@@ -595,6 +595,12 @@ if ( get_option( 'wc_woomp_setting_mode', 1 ) === 'onepage' ) {
 	add_filter( 'woocommerce_checkout_fields', [ $checkout, 'set_shipping_field' ], 10000 );
 	add_action( 'woocommerce_after_order_notes', [ $checkout, 'set_checkout_field' ] );
 } elseif ( get_option( 'wc_woomp_setting_mode', 1 ) === 'twopage' ) {
+	add_filter( 'woocommerce_checkout_fields', [ $checkout, 'set_shipping_field' ], 10000 );
+	add_action( 'woocommerce_after_order_notes', [ $checkout, 'set_checkout_field' ] );
+} elseif ( get_option( 'wc_woomp_setting_mode', 1 ) === 'onepage_v2' ) {
+	// 新版一頁式（issue #194）：沿用一頁式的轉址與欄位規則；購物車表格不印（商品在右側訂單摘要），版面見 WooMP_Checkout_V2.
+	add_action( 'template_redirect', [ $checkout, 'redirect_cart_page_to_checkout' ], 1 );
+	add_action( 'wp_head', [ $checkout, 'redirect_cart_page_to_checkout' ], 1 );
 	add_filter( 'woocommerce_checkout_fields', [ $checkout, 'set_shipping_field' ], 10000 );
 	add_action( 'woocommerce_after_order_notes', [ $checkout, 'set_checkout_field' ] );
 }
