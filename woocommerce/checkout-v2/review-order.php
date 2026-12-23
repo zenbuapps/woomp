@@ -26,7 +26,8 @@ $woomp_ship_first = class_exists( 'WooMP_Checkout_V2' ) && WooMP_Checkout_V2::is
 				continue;
 			}
 
-			$cart_item_name = WC()->cart->get_item_product_name( $cart_item, $_product );
+			// WC 11.4 起才有 get_item_product_name()（名稱含所選規格）；舊版跟 WooCommerce 原本的版型一樣用商品名稱。
+			$cart_item_name = method_exists( WC()->cart, 'get_item_product_name' ) ? WC()->cart->get_item_product_name( $cart_item, $_product ) : $_product->get_name();
 			$product_name   = apply_filters( 'woocommerce_cart_item_name', $cart_item_name, $cart_item, $cart_item_key );
 			$thumbnail      = apply_filters( 'woocommerce_cart_item_thumbnail', $_product->get_image( 'woocommerce_gallery_thumbnail' ), $cart_item, $cart_item_key );
 			$qty            = (int) $cart_item['quantity'];
