@@ -294,9 +294,9 @@ class Woomp_Setting {
 				'type'     => 'checkbox',
 				'desc'     => __( '依「聯絡資訊 → 運送方式 → 收件地址 → 發票與備註 → 付款」排列。收件地址只在宅配時出現，選門市自取或超商取貨時不用填地址。', 'woomp' ),
 				'id'       => 'wc_woomp_setting_onepage_v2_ship_first',
-				'class'    => 'wc_woomp_setting_onepage_v2_ship_first',
+				'class'    => 'toggle',
 				'default'  => 'no',
-				'desc_tip' => false,
+				'desc_tip' => true,
 			],
 			'mode_twopage_message'                      => [
 				'name'     => __( '兩頁式結帳返回購物車文字', 'woomp' ),
