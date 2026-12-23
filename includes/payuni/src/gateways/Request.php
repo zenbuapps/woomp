@@ -404,8 +404,7 @@ final class Request {
 
 	/**
 	 * 取得 card hash
-	 * 先判斷用戶的預設卡號是不是 payuni-credit-subscription，如果是，就回傳預設卡號
-	 * 如果不是，就回傳 payuni-credit-subscription 的最新卡號
+	 * 找卡順序見 find_renewal_card_token()
 	 *
 	 * @param \WC_Order $order The order object.
 	 * @return string
@@ -414,24 +413,74 @@ final class Request {
 		if (!class_exists('WC_Subscriptions')) {
 			return '';
 		}
-		$customer_id = $order->get_customer_id();
 
-		$user_default_token = \WC_Payment_Tokens::get_customer_default_token( $order->get_customer_id() );
-
-		if ( 'payuni-credit-subscription' === $user_default_token?->get_gateway_id()) {
-			return $user_default_token?->get_token() ?? '';
-		}
-
-		$payment_tokens = \WC_Payment_Tokens::get_customer_tokens( $customer_id, 'payuni-credit-subscription' ); // 預設為升序
-
-		if (!$payment_tokens) {
-			return '';
-		}
-
-		// 取最後一個
-		$payment_token = end( $payment_tokens );
+		$payment_token = self::find_renewal_card_token( $order );
 
 		return $payment_token?->get_token() ?? '';
+	}
+
+	/**
+	 * 找出 V1 定期定額續扣要用的卡（issue #196）
+	 *
+	 * 優先序：
+	 * 1. 續訂單所屬訂閱綁定的 `_payuni_v1_bound_token_id`（Response::BOUND_TOKEN_META；屬於同一客人、payuni-credit-subscription 閘道）。
+	 *    付款成功時由 Response::complete_paid_order() 綁上。訂閱上既有的 `_payuni_token_id` 一律不讀，
+	 *    否則已經帶有這個 key 的舊訂閱續扣卡片會改變。
+	 * 2. 客人在 payuni-credit-subscription 閘道內的預設卡。
+	 *    不用 WC_Payment_Tokens::get_customer_default_token()：它不分閘道，
+	 *    客人有舊閘道（例如 cwtpfw）的預設卡時會先拿到那張，這一層就永遠不成立。
+	 * 3. payuni-credit-subscription 的最新卡號。
+	 *
+	 * 沒有 `_payuni_v1_bound_token_id` 的舊訂閱從第 2 層開始，和以前「先用 V1 預設卡，沒有就用最新一筆 V1 卡」相同。
+	 *
+	 * @param \WC_Order $order 續訂單（後台手動扣款時也可能是母單）。
+	 * @return \WC_Payment_Token|null
+	 */
+	public static function find_renewal_card_token( WC_Order $order ): ?\WC_Payment_Token {
+		$gateway_id  = 'payuni-credit-subscription';
+		$customer_id = (int) $order->get_customer_id();
+
+		if ( $customer_id <= 0 ) {
+			return null;
+		}
+
+		// 1. 訂閱綁定的卡
+		if ( \function_exists( 'wcs_get_subscriptions_for_renewal_order' ) ) {
+			foreach ( (array) \wcs_get_subscriptions_for_renewal_order( $order ) as $subscription ) {
+				if ( ! $subscription instanceof WC_Order ) {
+					continue;
+				}
+				$bound_id = $subscription->get_meta( Response::BOUND_TOKEN_META );
+				if ( ! $bound_id || ! \is_numeric( $bound_id ) ) {
+					continue;
+				}
+				$bound = \WC_Payment_Tokens::get( (int) $bound_id );
+				if ( $bound
+					&& (int) $bound->get_user_id() === $customer_id
+					&& $gateway_id === $bound->get_gateway_id()
+					&& '' !== (string) $bound->get_token() ) {
+					return $bound;
+				}
+			}
+		}
+
+		$payment_tokens = \WC_Payment_Tokens::get_customer_tokens( $customer_id, $gateway_id ); // 預設為升序
+
+		if ( ! $payment_tokens ) {
+			return null;
+		}
+
+		// 2. 閘道內的預設卡（取第一張，與 get_customer_default_token() 不帶排序的查詢結果一致）
+		foreach ( $payment_tokens as $candidate ) {
+			if ( $candidate->is_default() ) {
+				return $candidate;
+			}
+		}
+
+		// 3. 取最後一個
+		$payment_token = end( $payment_tokens );
+
+		return $payment_token ?: null;
 	}
 
 	/**

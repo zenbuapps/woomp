@@ -19,6 +19,24 @@ defined( 'ABSPATH' ) || exit;
 final class Response {
 
 	/**
+	 * V1 定期定額閘道 ID
+	 *
+	 * @var string
+	 */
+	public const SUBSCRIPTION_GATEWAY_ID = 'payuni-credit-subscription';
+
+	/**
+	 * V1 定期定額訂閱「付款成功綁定的卡」meta key（issue #196）
+	 *
+	 * 刻意不用 `_payuni_token_id`：既有訂閱上可能早就有這個 key（來源不一，V3 也用它），
+	 * 若續扣第 1 層讀它，舊訂閱的續扣卡片會改變。新 key 只由 adopt_subscription_token() 寫入，
+	 * 沒有這個 key 的舊訂閱，續扣結果與修改前完全相同。
+	 *
+	 * @var string
+	 */
+	public const BOUND_TOKEN_META = '_payuni_v1_bound_token_id';
+
+	/**
 	 * 進入情境：build_request() 內同步呼叫（非 3D，同一個 PHP request）
 	 *
 	 * @var string
@@ -503,9 +521,10 @@ final class Response {
 
 			$should_save_card = 'yes' === $order->get_meta( '_payuni_token_maybe_save' ) || $is_hash_request;
 
+			$saved_token = null;
 			if ( $should_save_card ) {
 				if ( '' !== $card_hash ) {
-					self::save_card_to_payment_method( $card_hash, $card_4no, $card_expiry_month, $card_expiry_year, $user_id, $order->get_payment_method() );
+					$saved_token = self::save_card_token( $card_hash, $card_4no, $card_expiry_month, $card_expiry_year, $user_id, $order->get_payment_method() );
 				} else {
 					// 補償對帳走的 /trade/query 不回傳 CreditHash，記憶卡號無法補建。
 					// 過去這種情況完全無聲，顧客以為卡存好了，下次結帳才發現沒有。
@@ -527,10 +546,16 @@ final class Response {
 			$token_id = $order->get_meta( '_payuni_token_id' );
 			if ( $token_id && is_numeric( $token_id ) ) {
 				$token = \WC_Payment_Tokens::get( $token_id );
-				if ( $token ) {
+				if ( $token && self::SUBSCRIPTION_GATEWAY_ID === $token->get_gateway_id() ) {
+					// V1 定期定額（issue #196）：只在這個閘道內設預設卡，並綁到訂閱。
+					self::adopt_subscription_token( $order, $token );
+				} elseif ( $token ) {
 					$token->set_default( true );
 					$token->save();
 				}
+			} elseif ( $saved_token && self::SUBSCRIPTION_GATEWAY_ID === $saved_token->get_gateway_id() ) {
+				// 這次輸入新卡並存成 token：一樣綁到訂閱，下次續扣才會用這張。
+				self::adopt_subscription_token( $order, $saved_token );
 			}
 
 			$order->save();
@@ -711,9 +736,38 @@ final class Response {
 		int $user_id,
 		?string $method = 'payuni-credit-subscription'
 	): void {
+		self::save_card_token( $card_hash, $card_4no, $card_expiry_month, $card_expiry_year, $user_id, $method );
+	}
+
+	/**
+	 * 將信用卡資料存成付款方式，並回傳建立的 token
+	 *
+	 * 與 save_card_to_payment_method() 相同，差別只在回傳 token。
+	 * V1 定期定額閘道的新卡只在該閘道內設為預設（issue #196），不清掉其他閘道的預設卡；
+	 * 其他閘道維持原本的 set_default(true)（WC 會在 save() 時清掉已註冊閘道的其他預設卡）。
+	 *
+	 * @param string  $card_hash card hash.
+	 * @param string  $card_4no card last 4 number.
+	 * @param string  $card_expiry_month card expiry month.
+	 * @param string  $card_expiry_year card expiry year.
+	 * @param int     $user_id user id.
+	 * @param ?string $method payment method.
+	 *
+	 * @return \WC_Payment_Token_CC|null 沒有 card hash 時為 null
+	 */
+	public static function save_card_token(
+		string $card_hash,
+		string $card_4no,
+		string $card_expiry_month,
+		string $card_expiry_year,
+		int $user_id,
+		?string $method = 'payuni-credit-subscription'
+	): ?\WC_Payment_Token_CC {
 		if ( ! $card_hash ) {
-			return;
+			return null;
 		}
+
+		$is_subscription_gateway = self::SUBSCRIPTION_GATEWAY_ID === $method;
 
 		$token = new \WC_Payment_Token_CC();
 		$token->set_token( $card_hash );
@@ -723,8 +777,107 @@ final class Response {
 		$token->set_expiry_month( $card_expiry_month );
 		$token->set_expiry_year( $card_expiry_year );
 		$token->set_user_id( $user_id );
-		$token->set_default(true);
+		// V1 定期定額：先以非預設建立，存檔後再於閘道內設預設，避免 WC 的 set_users_default() 動到其他閘道。
+		$token->set_default( ! $is_subscription_gateway );
 		$token->save();
+
+		if ( $is_subscription_gateway && $token->get_id() ) {
+			self::set_gateway_default_token( $token );
+		}
+
+		return $token;
+	}
+
+	/**
+	 * 讓 token 成為客人在「同一閘道內」唯一的預設卡（issue #196）
+	 *
+	 * 不用 WC_Payment_Tokens::set_users_default()，也不用 set_default(true) + save()：
+	 * 兩者都會把客人在其他已註冊閘道（例如 cwtpfw）的預設卡標記拿掉。
+	 * 這裡只改同一位客人、同一閘道的 token，其他閘道一律不動。
+	 *
+	 * @param \WC_Payment_Token $token 要設為預設的 token。
+	 *
+	 * @return void
+	 */
+	public static function set_gateway_default_token( \WC_Payment_Token $token ): void {
+		$user_id    = (int) $token->get_user_id();
+		$gateway_id = (string) $token->get_gateway_id();
+		$token_id   = (int) $token->get_id();
+
+		if ( $user_id <= 0 || '' === $gateway_id || $token_id <= 0 ) {
+			return;
+		}
+
+		$data_store = \WC_Data_Store::load( 'payment-token' );
+
+		// 不用 get_customer_tokens()：它有筆數上限（posts_per_page），超過的舊卡預設標記會清不掉。
+		$rows = $data_store->get_tokens(
+			[
+				'user_id'    => $user_id,
+				'gateway_id' => $gateway_id,
+				'limit'      => 1000,
+			]
+		);
+
+		foreach ( (array) $rows as $row ) {
+			$row_id = (int) $row->token_id;
+			if ( $row_id !== $token_id && ! empty( $row->is_default ) ) {
+				$data_store->set_default_status( $row_id, false );
+			}
+		}
+
+		$data_store->set_default_status( $token_id, true );
+		$token->set_default( true );
+		$token->apply_changes();
+
+		/** 與 WC_Payment_Tokens::set_users_default() 相同的 action，維持既有相容性 */
+		\do_action( 'woocommerce_payment_token_set_default', $token_id, $token );
+	}
+
+	/**
+	 * V1 定期定額付款成功後，採用這次付款的卡（issue #196）
+	 *
+	 * 1. 卡片屬於訂單客人時，在 payuni-credit-subscription 閘道內設為唯一預設卡。
+	 * 2. 綁到訂單（母單或續訂單）所屬訂閱的 `_payuni_v1_bound_token_id`（BOUND_TOKEN_META），下次續扣用這張
+	 *    （見 Request::find_renewal_card_token() 第 1 層）。做法與 V3 的 TradeHandler::bind_token_to_subscriptions() 相同，
+	 *    但不寫、不讀訂閱上的 `_payuni_token_id`（維持原樣，V3 也繼續用它）。
+	 *
+	 * 卡片不屬於訂單客人時什麼都不做。沒有 WooCommerce Subscriptions 時只設預設卡。
+	 *
+	 * @param \WC_Order         $order 付款成功的訂單（母單或續訂單）。
+	 * @param \WC_Payment_Token $token 這次付款用的卡。
+	 *
+	 * @return void
+	 */
+	public static function adopt_subscription_token( \WC_Order $order, \WC_Payment_Token $token ): void {
+		$customer_id = (int) $order->get_customer_id();
+		if ( $customer_id <= 0 || (int) $token->get_user_id() !== $customer_id ) {
+			return;
+		}
+		if ( self::SUBSCRIPTION_GATEWAY_ID !== $token->get_gateway_id() || '' === (string) $token->get_token() ) {
+			return;
+		}
+
+		self::set_gateway_default_token( $token );
+
+		if ( ! \function_exists( 'wcs_get_subscriptions_for_order' ) ) {
+			return;
+		}
+
+		$token_id      = (string) $token->get_id();
+		$subscriptions = \wcs_get_subscriptions_for_order( $order, [ 'order_type' => [ 'parent', 'renewal' ] ] );
+		foreach ( (array) $subscriptions as $subscription ) {
+			if ( ! $subscription instanceof \WC_Order ) {
+				continue;
+			}
+			if ( $token_id === (string) $subscription->get_meta( self::BOUND_TOKEN_META ) ) {
+				continue;
+			}
+			$subscription->update_meta_data( self::BOUND_TOKEN_META, $token_id );
+			$last4 = \method_exists( $token, 'get_last4' ) ? (string) $token->get_last4() : '';
+			$subscription->add_order_note( "統一金流：續扣改用這次付款的卡（token #{$token_id}，末四碼 {$last4}，訂單 #{$order->get_id()}）" );
+			$subscription->save();
+		}
 	}
 
 	/**
