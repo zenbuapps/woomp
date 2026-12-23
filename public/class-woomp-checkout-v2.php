@@ -391,7 +391,16 @@ if ( ! class_exists( 'WooMP_Checkout_V2' ) ) {
 		public static function render_shipping_methods(): void {
 			$cart  = function_exists( 'WC' ) ? WC()->cart : null;
 			$needs = $cart && $cart->needs_shipping() && $cart->show_shipping();
-			echo '<div class="woomp-co__ship" data-needs="' . ( $needs ? '1' : '0' ) . '">';
+			$kinds = [];
+			if ( $needs ) {
+				foreach ( WC()->shipping()->get_packages() as $package ) {
+					foreach ( array_keys( (array) ( $package['rates'] ?? [] ) ) as $rate_id ) {
+						$kinds[ (string) $rate_id ] = self::get_shipping_kind( (string) $rate_id );
+					}
+				}
+			}
+			// data-kinds：前端依伺服器的分類（含 woomp_checkout_v2_shipping_kind filter）切換地址區塊.
+			echo '<div class="woomp-co__ship" data-needs="' . ( $needs ? '1' : '0' ) . '" data-kinds="' . esc_attr( (string) wp_json_encode( (object) $kinds ) ) . '">';
 			if ( $needs ) {
 				echo '<table class="woomp-co__ship-table"><tbody>';
 				do_action( 'woocommerce_review_order_before_shipping' );
@@ -417,13 +426,19 @@ if ( ! class_exists( 'WooMP_Checkout_V2' ) ) {
 			if ( ! ( $method instanceof WC_Shipping_Rate ) || ! ( self::is_checkout_page() || self::is_update_order_review() ) ) {
 				return $label;
 			}
-			$title = $method->get_label();
-			$cost  = (float) $method->get_cost() + (float) array_sum( array_map( 'floatval', (array) $method->get_taxes() ) );
-			if ( $cost > 0 ) {
-				$price = preg_replace( '/^' . preg_quote( $title, '/' ) . ':\s*/u', '', $label );
-				return esc_html( $title ) . ' <span class="woomp-ship-price">' . $price . '</span>';
+			$title  = (string) $method->get_label();
+			$prefix = '/^' . preg_quote( $title, '/' ) . '(?::\s*)?/u';
+			// 其他外掛先改過標籤、開頭已不是名稱時不動，避免名稱重複或吃掉別人加的內容.
+			if ( '' === $title || ! preg_match( $prefix, $label ) ) {
+				return $label;
 			}
-			return esc_html( $title ) . ' <span class="woomp-ship-price">' . esc_html__( '免費', 'woomp' ) . '</span>';
+			$rest = trim( (string) preg_replace( $prefix, '', $label, 1 ) );
+			$cost = (float) $method->get_cost() + (float) array_sum( array_map( 'floatval', (array) $method->get_taxes() ) );
+			if ( $cost > 0 ) {
+				return esc_html( $title ) . ' <span class="woomp-ship-price">' . $rest . '</span>';
+			}
+			// 不收運費：WooCommerce 原本只有名稱，其他外掛附加的說明保留.
+			return esc_html( $title ) . ( '' !== $rest ? ' ' . $rest : '' ) . ' <span class="woomp-ship-price">' . esc_html__( '免費', 'woomp' ) . '</span>';
 		}
 
 		/**

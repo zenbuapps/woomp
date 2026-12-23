@@ -342,6 +342,40 @@ class CheckoutV2Test extends WP_UnitTestCase {
 	}
 
 	/**
+	 * 運送方式標籤：在背景更新時套用新格式
+	 *
+	 * @param string           $label 原本的標籤.
+	 * @param WC_Shipping_Rate $rate  運送方式.
+	 * @return string
+	 */
+	private function label_on_update_order_review( string $label, WC_Shipping_Rate $rate ): string {
+		$_GET['wc-ajax'] = 'update_order_review';
+		try {
+			return WooMP_Checkout_V2::shipping_method_label( $label, $rate );
+		} finally {
+			unset( $_GET['wc-ajax'] );
+		}
+	}
+
+	/**
+	 * @testdox 運送方式標籤：拿掉冒號、金額包一層；免運顯示「免費」並保留其他外掛附加的說明；開頭不是名稱時不動
+	 */
+	public function test_shipping_method_label(): void {
+		$paid = new WC_Shipping_Rate( 'flat_rate:1', '宅配', 100, [], 'flat_rate', 1 );
+		$this->assertSame( '宅配 <span class="woomp-ship-price"><b>NT$100</b></span>', $this->label_on_update_order_review( '宅配: <b>NT$100</b>', $paid ) );
+
+		$free = new WC_Shipping_Rate( 'local_pickup:2', '門市自取', 0, [], 'local_pickup', 2 );
+		$this->assertSame( '門市自取 <span class="woomp-ship-price">免費</span>', $this->label_on_update_order_review( '門市自取', $free ) );
+		$this->assertSame( '門市自取 <small>週一公休</small> <span class="woomp-ship-price">免費</span>', $this->label_on_update_order_review( '門市自取 <small>週一公休</small>', $free ) );
+
+		// 其他外掛先改過標籤（開頭不是名稱）：原樣回傳，避免名稱重複.
+		$this->assertSame( '<i>icon</i> 宅配: NT$100', $this->label_on_update_order_review( '<i>icon</i> 宅配: NT$100', $paid ) );
+
+		// 不是結帳頁也不是背景更新：不改.
+		$this->assertSame( '宅配: NT$100', WooMP_Checkout_V2::shipping_method_label( '宅配: NT$100', $paid ) );
+	}
+
+	/**
 	 * 結帳欄位（含必填地址）
 	 *
 	 * @return array
@@ -614,6 +648,7 @@ class CheckoutV2Test extends WP_UnitTestCase {
 		$this->assertSame( 1, substr_count( $html, 'id="billing_address_1"' ) );
 		$this->assertStringContainsString( 'woomp-co__step--contact', $html );
 		$this->assertStringContainsString( 'woomp-co__step--extra', $html );
+		$this->assertMatchesRegularExpression( '/class="woomp-co__ship" data-needs="1" data-kinds="\\{/', $html, '運送方式區塊帶伺服器端的分類' );
 		$this->assertStringContainsString( 'name="woocommerce-process-checkout-nonce"', $html );
 	}
 }

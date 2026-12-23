@@ -67,6 +67,9 @@
 	}
 
 	$body.on( 'click', '.woomp-step__btn', function () {
+		if ( busy ) {
+			return;
+		}
 		var $btn = $( this );
 		var $row = $btn.closest( '.woomp-sum__item' );
 		var $step = $btn.closest( '.woomp-step' );
@@ -136,6 +139,16 @@
 		var needsAtLoad = $( '.woomp-co__ship' ).attr( 'data-needs' ) === '1';
 
 		var kindOf = function ( rate ) {
+			// 優先用伺服器的分類（含 woomp_checkout_v2_shipping_kind filter），找不到才用同樣規則判斷
+			var kinds = {};
+			try {
+				kinds = JSON.parse( $( '.woomp-co__ship' ).attr( 'data-kinds' ) || '{}' ) || {};
+			} catch ( err ) {
+				kinds = {};
+			}
+			if ( Object.prototype.hasOwnProperty.call( kinds, String( rate ) ) ) {
+				return kinds[ String( rate ) ];
+			}
 			var id = String( rate || '' ).split( ':' )[ 0 ];
 			if ( /cvs|c2c/i.test( id ) ) {
 				return 'cvs';
