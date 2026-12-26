@@ -128,6 +128,7 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 - 到店後收到其他貨態且時間不早於到店，視為已離開門市（`left`）不再寄。不可只看訂單狀態：關閉「自動完成訂單」時，取貨後訂單仍停在已到店。比對 `UpdateStatusDate`，所以重送、晚到的通知不影響結果。
 - 已寄紀錄在 `_woomp_ecpay_pickup_reminded`（類型 → 到期日），先記再寄，`trigger()` 回 false 才還原。
 - `RY_ECPay_Shipping_Email_Customer_CVS_Get_Expired` 同時用於到期當天與 `ry-out-cvs`（逾期未取）；依訂單狀態換主旨、標題、內文。`overdue_subject`／`overdue_heading` 沒存過時沿用舊的 `subject`／`heading` 設定，因為以前這封信只在逾期未取時寄。
+- 三種信共用樣板 `emails/customer-cvs-pickup-reminder.php`（含 plain），訂單編號、取貨門市、門市地址由 `get_email_details()` 提供，沒有值的整行不列。商品明細比照到店通知不列。
 
 測試見 `EcpayPickupReminderTest`。
 

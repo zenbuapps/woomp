@@ -102,6 +102,14 @@ Feature: 郵件通知
       When 每日排程觸發
       Then 不發送取貨提醒郵件
 
+  Rule: 前一天、當天、逾期未取三種信都列出訂單與門市
+
+    Scenario: 訂單有門市資料
+      Then 信件（HTML 與純文字）列出訂單編號、取貨門市、門市地址
+
+    Scenario: 沒有門市名稱或門市地址
+      Then 該行整行不顯示
+
   Rule: 逾期未取通知
 
     Scenario: 訂單變成逾期未取

@@ -22,6 +22,14 @@ do_action( 'woocommerce_email_header', $email_heading, $email ); ?>
 </p>
 
 <?php
+$details = RY_ECPay_Shipping_Pickup_Reminder::get_email_details( $order );
+if ( $details ) {
+	echo '<p>';
+	foreach ( $details as $label => $value ) {
+		echo '<strong>' . esc_html( $label ) . '：</strong>' . esc_html( $value ) . '<br>';
+	}
+	echo '</p>';
+}
 
 /**
  * @hooked WC_Emails::order_meta() Shows order meta data.

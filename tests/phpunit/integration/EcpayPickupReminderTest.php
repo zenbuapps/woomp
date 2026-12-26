@@ -597,6 +597,155 @@ class EcpayPickupReminderTest extends WP_UnitTestCase {
 	}
 
 	// ------------------------------------------------------------------
+	// 信件內容：訂單編號與取貨門市
+	// ------------------------------------------------------------------
+
+	/**
+	 * 產生三種信的內容
+	 *
+	 * @param string   $kind  remind／expired／overdue
+	 * @param string   $type  html／plain
+	 * @param WC_Order $order 訂單
+	 */
+	private function render( string $kind, string $type, WC_Order $order ): string {
+		WC()->mailer();
+		if ( 'overdue' === $kind ) {
+			$order->set_status( 'ry-out-cvs' );
+		}
+		$email             = 'remind' === $kind ? new RY_ECPay_Shipping_Email_Customer_CVS_Get_Remind() : new RY_ECPay_Shipping_Email_Customer_CVS_Get_Expired();
+		$email->object     = $order;
+		$email->email_type = $type;
+		return $email->get_content();
+	}
+
+	/**
+	 * 設定訂單的取貨門市
+	 *
+	 * @param WC_Order $order   訂單
+	 * @param string   $name    門市名稱
+	 * @param string   $address 門市地址
+	 */
+	private function set_store( WC_Order $order, string $name, string $address ): WC_Order {
+		$order->update_meta_data( '_shipping_cvs_store_name', $name );
+		$order->update_meta_data( '_shipping_cvs_store_address', $address );
+		$order->save();
+		return $order;
+	}
+
+	/**
+	 * 三種信 × 兩種格式
+	 */
+	public function provide_mail_kinds(): array {
+		$cases = [];
+		foreach ( [ 'remind', 'expired', 'overdue' ] as $kind ) {
+			foreach ( [ 'html', 'plain' ] as $type ) {
+				$cases[ "$kind $type" ] = [ $kind, $type ];
+			}
+		}
+		return $cases;
+	}
+
+	/**
+	 * @testdox 三種信都有訂單編號、取貨門市與門市地址
+	 * @dataProvider provide_mail_kinds
+	 *
+	 * @param string $kind 信件
+	 * @param string $type 格式
+	 */
+	public function test_mail_shows_order_and_store( string $kind, string $type ) {
+		add_filter( 'woocommerce_order_number', static fn( $number ) => 'TW-' . $number );
+		$order = $this->set_store( $this->create_order( 'ry-at-cvs' ), '建盛門市', '台北市中正區重慶南路一段122號' );
+		$text  = wp_strip_all_tags( $this->render( $kind, $type, $order ) );
+
+		$this->assertStringContainsString( '訂單編號：TW-' . $order->get_id(), $text );
+		$this->assertStringContainsString( '取貨門市：建盛門市', $text );
+		$this->assertStringContainsString( '門市地址：台北市中正區重慶南路一段122號', $text );
+	}
+
+	/**
+	 * @testdox 沒有門市資料時整行不顯示
+	 * @dataProvider provide_mail_kinds
+	 *
+	 * @param string $kind 信件
+	 * @param string $type 格式
+	 */
+	public function test_mail_omits_empty_lines( string $kind, string $type ) {
+		$order   = $this->create_order( 'ry-at-cvs' );
+		$content = $this->render( $kind, $type, $order );
+		$this->assertStringContainsString( '訂單編號：', $content );
+		$this->assertStringNotContainsString( '取貨門市：', $content );
+		$this->assertStringNotContainsString( '門市地址：', $content );
+
+		// 只有名稱、沒有地址
+		$content = $this->render( $kind, $type, $this->set_store( $order, '建盛門市', ' ' ) );
+		$this->assertStringContainsString( '取貨門市：', $content );
+		$this->assertStringNotContainsString( '門市地址：', $content );
+	}
+
+	/**
+	 * @testdox 門市資料會跳脫，不會變成 HTML
+	 * @dataProvider provide_mail_kinds
+	 *
+	 * @param string $kind 信件
+	 * @param string $type 格式
+	 */
+	public function test_mail_escapes_store( string $kind, string $type ) {
+		$order   = $this->set_store( $this->create_order( 'ry-at-cvs' ), '<script>alert(1)</script>門市', '<img src=x onerror=alert(2)>路1號' );
+		$content = $this->render( $kind, $type, $order );
+		$this->assertStringNotContainsString( '<script>alert(1)', $content );
+		$this->assertStringNotContainsString( '<img src=x', $content );
+		$this->assertStringContainsString( '路1號', $content );
+	}
+
+	/**
+	 * @testdox 佈景主題覆寫舊的到店通知樣板時，三種信內容正常，到店通知仍用覆寫版
+	 * @dataProvider provide_mail_kinds
+	 *
+	 * @param string $kind 信件
+	 * @param string $type 格式
+	 */
+	public function test_theme_override_of_old_template( string $kind, string $type ) {
+		// 模擬佈景主題的 woocommerce/emails/(plain/)customer-cvs-store.php；舊版樣板不認得新參數
+		$file = wp_tempnam( 'customer-cvs-store' );
+		file_put_contents( $file, '<?php echo "THEME-OVERRIDE " . $email_heading . $order->get_id();' ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+		add_filter(
+			'woocommerce_locate_template',
+			static fn( $template, $name ) => in_array( $name, [ 'emails/customer-cvs-store.php', 'emails/plain/customer-cvs-store.php' ], true ) ? $file : $template,
+			10,
+			2
+		);
+		$order   = $this->set_store( $this->create_order( 'ry-at-cvs' ), '建盛門市', '台北市' );
+		$content = $this->render( $kind, $type, $order );
+		$this->assertStringNotContainsString( 'THEME-OVERRIDE', $content );
+		$this->assertStringContainsString( '取貨門市：', $content );
+
+		$store             = new RY_ECPay_Shipping_Email_Customer_CVS_Store();
+		$store->object     = $order;
+		$store->email_type = $type;
+		$this->assertStringContainsString( 'THEME-OVERRIDE', $store->get_content() );
+		unlink( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions
+	}
+
+	/**
+	 * @testdox 商品明細比照到店通知：有商品的訂單也不列明細
+	 */
+	public function test_no_order_table_same_as_arrival_mail() {
+		$product = new WC_Product_Simple();
+		$product->set_name( '測試保溫杯' );
+		$product->set_regular_price( '500' );
+		$product->save();
+		$order = $this->create_order( 'ry-at-cvs' );
+		$order->add_product( $product, 2 );
+		$order->save();
+
+		$store             = new RY_ECPay_Shipping_Email_Customer_CVS_Store();
+		$store->object     = $order;
+		$store->email_type = 'html';
+		$this->assertStringNotContainsString( '測試保溫杯', $store->get_content() );
+		$this->assertStringNotContainsString( '測試保溫杯', $this->render( 'remind', 'html', $order ) );
+	}
+
+	// ------------------------------------------------------------------
 	// 設定
 	// ------------------------------------------------------------------
 

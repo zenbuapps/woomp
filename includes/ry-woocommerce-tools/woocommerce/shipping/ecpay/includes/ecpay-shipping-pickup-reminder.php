@@ -170,7 +170,7 @@ final class RY_ECPay_Shipping_Pickup_Reminder {
 	 * @param mixed $value 天數
 	 */
 	private static function parse_days( $value ): ?int {
-		$value = is_scalar( $value ) ? trim( (string) $value ) : '';
+		$value = is_scalar( $value ) ? wp_strip_all_tags( (string) $value, true ) : '';
 		if ( ! preg_match( '/^\d{1,3}$/D', $value ) ) {
 			return null;
 		}
@@ -420,5 +420,26 @@ final class RY_ECPay_Shipping_Pickup_Reminder {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * 提醒信要列出的訂單與取貨門市資料，讓有多個包裹的顧客分得出是哪一筆
+	 *
+	 * 沒有值的項目不列出。樣板輸出時仍要跳脫；這裡先移除標籤，是因為 WC 產生純文字信時會把跳脫過的字元還原。
+	 *
+	 * @param mixed $order 訂單
+	 * @return array<string, string> 標籤 => 內容
+	 */
+	public static function get_email_details( $order ): array {
+		if ( ! $order instanceof WC_Order ) {
+			return [];
+		}
+		$details = [
+			__( '訂單編號', 'ry-woocommerce-tools' ) => $order->get_order_number(),
+			__( '取貨門市', 'ry-woocommerce-tools' ) => $order->get_meta( '_shipping_cvs_store_name' ),
+			__( '門市地址', 'ry-woocommerce-tools' ) => $order->get_meta( '_shipping_cvs_store_address' ),
+		];
+		$details = array_map( static fn( $value ) => is_scalar( $value ) ? wp_strip_all_tags( (string) $value, true ) : '', $details );
+		return array_filter( $details, static fn( $value ) => '' !== $value );
 	}
 }

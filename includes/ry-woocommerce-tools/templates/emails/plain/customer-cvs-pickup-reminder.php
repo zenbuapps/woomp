@@ -18,6 +18,12 @@ echo "\n=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=\n\n";
 
 echo esc_html( $message ) . "\n\n";
 
+$details = RY_ECPay_Shipping_Pickup_Reminder::get_email_details( $order );
+foreach ( $details as $label => $value ) {
+	echo esc_html( $label . '：' . $value ) . "\n";
+}
+echo $details ? "\n" : '';
+
 echo "=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=\n\n";
 
 /*
