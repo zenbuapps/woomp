@@ -57,37 +57,64 @@ Feature: 郵件通知
         | ry_ecpay_shipping_cvs_get_expired          |
         | ry_ecpay_shipping_atm_transfer_remind      |
 
-  Rule: 超商取貨到期前一天通知
+  Rule: 超商取貨到期日由店家填的天數計算
+
+    Scenario: 到店當天算第 1 天
+      Given 已啟用取貨到期提醒，且 7-ELEVEN 取貨天數為 7
+      When 收到綠界到店通知 2063，UpdateStatusDate 為 "2026/08/01 10:00:00"
+      Then 訂單的 ecpay_cvs_at_store_expired 為 "2026-08-07"
+
+    Scenario: 重送同一筆到店通知
+      Given 訂單的 ecpay_cvs_at_store_expired 為 "2026-08-07"
+      When 再次收到同一筆到店通知
+      Then ecpay_cvs_at_store_expired 仍為 "2026-08-07"
+
+    Scenario: 7-ELEVEN 重新配達重算期限
+      When 收到綠界通知 2098，UpdateStatusDate 為 "2026/08/03 10:00:00"
+      Then ecpay_cvs_at_store_expired 為 "2026-08-09"
+
+    Scenario: 未啟用、未填天數或啟用前到店
+      When 未啟用取貨到期提醒，或該超商天數空白，或包裹在啟用之前到店
+      Then 不寫入到期日，也不寄提醒
+
+  Rule: 超商取貨到期前一天與當天通知
 
     Scenario: 發送超商取貨提醒（到期前一天）
-      Given 今天是 2026-03-15
-      And 訂單 #200 狀態為 ry-at-cvs（到達超商）
-      And 訂單 #200 的 ecpay_cvs_at_store_expired 為 "2026-03-16"
+      Given 今天是 2026-03-15（台灣時間）
+      And 訂單 #200 狀態為 ry-at-cvs，包裹仍在門市，最後取貨日為 "2026-03-16"
       And 郵件 RY_ECPay_Shipping_Email_Customer_CVS_Get_Remind 已啟用
       When 每日 10:00 排程 wmp_cron_every_morning 觸發
       Then 訂單 #200 的顧客收到取貨提醒郵件
 
-    Scenario: 無到期訂單不發送郵件
-      Given 今天是 2026-03-15
-      And 沒有訂單的 ecpay_cvs_at_store_expired 為 "2026-03-16"
-      When 每日排程觸發
-      Then 不發送任何取貨提醒郵件
-
-    Scenario: 郵件已停用不發送
-      Given 有訂單明天到期
-      And 郵件 RY_ECPay_Shipping_Email_Customer_CVS_Get_Remind 已停用
-      When 每日排程觸發
-      Then 不發送取貨提醒郵件
-
-  Rule: 超商取貨到期當天通知
-
-    Scenario: 發送超商取貨到期通知
-      Given 今天是 2026-03-15
-      And 訂單 #201 狀態為 ry-at-cvs
-      And 訂單 #201 的 ecpay_cvs_at_store_expired 為 "2026-03-15"
+    Scenario: 發送超商取貨到期通知（到期當天）
+      Given 今天是 2026-03-15（台灣時間）
+      And 訂單 #201 狀態為 ry-at-cvs，包裹仍在門市，最後取貨日為 "2026-03-15"
       And 郵件 RY_ECPay_Shipping_Email_Customer_CVS_Get_Expired 已啟用
       When 每日排程觸發
       Then 訂單 #201 的顧客收到取貨到期通知郵件
+
+    Scenario: 同一天重跑排程
+      Given 訂單 #200 今天已寄過取貨提醒
+      When 每日排程再次觸發
+      Then 不重複寄送
+
+    Scenario: 郵件已停用、已取貨、已退回、已取消或已退款不發送
+      When 每日排程觸發
+      Then 不發送取貨提醒郵件
+
+  Rule: 前一天、當天、逾期未取三種信都列出訂單與門市
+
+    Scenario: 訂單有門市資料
+      Then 信件（HTML 與純文字）列出訂單編號、取貨門市、門市地址
+
+    Scenario: 沒有門市名稱或門市地址
+      Then 該行整行不顯示
+
+  Rule: 逾期未取通知
+
+    Scenario: 訂單變成逾期未取
+      When 訂單狀態變成 ry-out-cvs
+      Then 顧客收到「已超過取貨期限」的郵件，內容不請顧客前往取貨
 
   Rule: ATM 轉帳到期前一天提醒
 

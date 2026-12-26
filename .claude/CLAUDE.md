@@ -116,6 +116,22 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 
 `woomp_ecpay_shipping_status_blocked_from` filter（`$blocked, $new_status, $order, $ipn_info`）可調整清單。貨態 meta 與「shipping status from … to …」備註照舊每次更新。測試見 `EcpayShippingStatusTransitionTest`。
 
+### 綠界超商取貨到期提醒由店家填天數（issue #201）
+
+綠界的貨態通知與查詢 API 都沒有取貨期限，所以由店家在「物流設定 > 綠界」填各超商取貨天數，外掛自己算。程式在 `RY_ECPay_Shipping_Pickup_Reminder`；`Woomp_Admin::set_ecpay_cvs_get_remind()`／`set_ecpay_cvs_get_expired()` 仍由 `wmp_cron_every_morning` 觸發，改呼叫它的 `send()`。
+
+- **總開關 `RY_WT_ecpay_shipping_pickup_reminder` 預設關閉**，不可改成預設開啟：兩封信本身的 `enabled` 預設就是 yes，既有網站會突然開始寄。沒填天數（`RY_WT_ecpay_shipping_pickup_days_{711|711_freeze|family|hilife|okmart}`）的超商不算到期日也不寄，不可替店家填預設值。
+- **到店當天算第 1 天**：到期日 = `UpdateStatusDate` 的日期 + 天數 − 1（官方範例 8/1 到店、最晚 8/7）。日期一律用 `Asia/Taipei`，寫入與讀取都是，不看網站時區。
+- 到店貨態為 2063／2073／3018，加上 7-ELEVEN 重新配達 2098（只重算期限，不改訂單狀態）。
+- 每個物流單的紀錄在 `_woomp_ecpay_pickup_parcels`；`ecpay_cvs_at_store_expired` 只是排程找訂單用的索引（還在門市的包裹中最早的到期日）。**只有索引、沒有紀錄的訂單不寄**，所以手動或舊程式寫入的 meta 不會觸發。
+- 開啟時間記在 `RY_WT_ecpay_shipping_pickup_reminder_since`，更早到店的包裹（含重送通知）不處理。
+- 到店後收到其他貨態且時間不早於到店，視為已離開門市（`left`）不再寄。不可只看訂單狀態：關閉「自動完成訂單」時，取貨後訂單仍停在已到店。比對 `UpdateStatusDate`，所以重送、晚到的通知不影響結果。
+- 已寄紀錄在 `_woomp_ecpay_pickup_reminded`（類型 → 到期日），先記再寄，`trigger()` 回 false 才還原。
+- `RY_ECPay_Shipping_Email_Customer_CVS_Get_Expired` 同時用於到期當天與 `ry-out-cvs`（逾期未取）；依訂單狀態換主旨、標題、內文。`overdue_subject`／`overdue_heading` 沒存過時沿用舊的 `subject`／`heading` 設定，因為以前這封信只在逾期未取時寄。
+- 三種信共用樣板 `emails/customer-cvs-pickup-reminder.php`（含 plain），訂單編號、取貨門市、門市地址由 `get_email_details()` 提供，沒有值的整行不列。商品明細比照到店通知不列。
+
+測試見 `EcpayPickupReminderTest`。
+
 ### 綠界電子發票明細必須加總等於 SalesAmount
 
 綠界在明細加總和 `SalesAmount` 對不上時會回 `RtnCode 1200031`。`EcpayInvoiceHandler::build_invoice_items()` 的商品、運費、費用都列**含稅**金額，折扣行**不自己重算稅額**，一律用「訂單總額 − 已列出的明細」的差額（issue #137：以前用 `get_total_tax()` 算，那是折扣後的稅，而且含運費稅，只在 WC 沒開稅金時才剛好對）。多數台灣商店沒開 WC 稅金，所以稅相關的 bug 平常看不到，測試要開稅金才測得出來（`EcpayInvoiceItemsTest`）。

@@ -327,27 +327,8 @@ class Woomp_Admin {
 	 * 綠界超商訂單取貨到期前一天通知
 	 */
 	public function set_ecpay_cvs_get_remind() {
-		$args   = [
-			'status'     => [ 'wc-ry-at-cvs' ],
-			'meta_key'   => 'ecpay_cvs_at_store_expired',
-			'meta_value' => date( 'Y-m-d', strtotime( '+1 days' ) ),
-		];
-		$orders = wc_get_orders( $args );
-
-		if ( $orders ) {
-			$wc_emails = WC_Emails::instance();
-			$emails    = $wc_emails->get_emails();
-			$email     = $emails['RY_ECPay_Shipping_Email_Customer_CVS_Get_Remind'];
-
-			if ( $email ) {
-				if ( $email->is_enabled() ) {
-					foreach ( $orders as $order ) {
-						$email->object    = $order;
-						$email->recipient = $email->object->get_billing_email();
-						$email->send( $email->get_recipient(), $email->get_subject(), $email->get_content(), $email->get_headers(), $email->get_attachments() );
-					}
-				}
-			}
+		if ( class_exists( 'RY_ECPay_Shipping_Pickup_Reminder' ) ) {
+			RY_ECPay_Shipping_Pickup_Reminder::send( 'remind', 'RY_ECPay_Shipping_Email_Customer_CVS_Get_Remind', RY_ECPay_Shipping_Pickup_Reminder::get_date( 1 ) );
 		}
 	}
 
@@ -355,25 +336,8 @@ class Woomp_Admin {
 	 * 綠界超商訂單取貨到期當天通知
 	 */
 	public function set_ecpay_cvs_get_expired() {
-		$args   = [
-			'status'     => [ 'wc-ry-at-cvs' ],
-			'meta_key'   => 'ecpay_cvs_at_store_expired',
-			'meta_value' => date( 'Y-m-d' ),
-		];
-		$orders = wc_get_orders( $args );
-
-		$wc_emails = WC_Emails::instance();
-		$emails    = $wc_emails->get_emails();
-		$email     = $emails['RY_ECPay_Shipping_Email_Customer_CVS_Get_Expired'] ?? '';
-
-		if ( $email ) {
-			if ( $email->is_enabled() ) {
-				foreach ( $orders as $order ) {
-					$email->object    = $order;
-					$email->recipient = $email->object->get_billing_email();
-					$email->send( $email->get_recipient(), $email->get_subject(), $email->get_content(), $email->get_headers(), $email->get_attachments() );
-				}
-			}
+		if ( class_exists( 'RY_ECPay_Shipping_Pickup_Reminder' ) ) {
+			RY_ECPay_Shipping_Pickup_Reminder::send( 'expired', 'RY_ECPay_Shipping_Email_Customer_CVS_Get_Expired', RY_ECPay_Shipping_Pickup_Reminder::get_date() );
 		}
 	}
 

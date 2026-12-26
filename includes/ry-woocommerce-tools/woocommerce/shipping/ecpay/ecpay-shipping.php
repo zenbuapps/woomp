@@ -48,6 +48,7 @@ final class RY_ECPay_Shipping {
 		include_once RY_WT_PLUGIN_DIR . 'woocommerce/abstracts/abstract-ecpay.php';
 		include_once RY_WT_PLUGIN_DIR . 'woocommerce/shipping/ecpay/includes/ecpay-shipping-api.php';
 		include_once RY_WT_PLUGIN_DIR . 'woocommerce/shipping/ecpay/includes/ecpay-shipping-response.php';
+		include_once RY_WT_PLUGIN_DIR . 'woocommerce/shipping/ecpay/includes/ecpay-shipping-pickup-reminder.php';
 		include_once RY_WT_PLUGIN_DIR . 'woocommerce/shipping/ecpay/includes/ecpay-shipping-base.php';
 		include_once RY_WT_PLUGIN_DIR . 'woocommerce/shipping/ecpay/ecpay-shipping-cvs-711.php';
 		include_once RY_WT_PLUGIN_DIR . 'woocommerce/shipping/ecpay/ecpay-shipping-cvs-711-freeze.php';
@@ -65,6 +66,7 @@ final class RY_ECPay_Shipping {
 			self::$testmode = 'yes' === RY_WT::get_option( 'ecpay_shipping_testmode', 'yes' );
 
 			RY_ECPay_Shipping_Response::init();
+			RY_ECPay_Shipping_Pickup_Reminder::init();
 
 			add_filter( 'woocommerce_shipping_methods', [ __CLASS__, 'add_method' ] );
 
