@@ -78,6 +78,7 @@ return [
 		'id'   => 'base_options',
 		'type' => 'sectionend',
 	],
+	...( class_exists( 'RY_ECPay_Shipping_Pickup_Reminder' ) ? RY_ECPay_Shipping_Pickup_Reminder::get_settings() : [] ),
 	[
 		'title' => __( 'Shipping note options', 'ry-woocommerce-tools' ),
 		'id'    => 'note_options',
