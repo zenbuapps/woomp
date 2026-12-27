@@ -26,6 +26,8 @@ final class RY_ECPay_Shipping_admin {
 	public static function init() {
 		// 載入必要的外掛程式
 		include_once RY_WT_PLUGIN_DIR . 'woocommerce/admin/meta-boxes/ecpay-shipping-meta-box.php';
+		include_once RY_WT_PLUGIN_DIR . 'woocommerce/shipping/ecpay/includes/ecpay-shipping-bulk.php';
+		RY_ECPay_Shipping_Bulk::init();
 
 		// 管理選單和介面相關 hooks
 		add_action( 'admin_menu', [ __CLASS__, 'admin_menu' ], 15 );
@@ -40,6 +42,7 @@ final class RY_ECPay_Shipping_admin {
 		add_filter( 'woocommerce_order_actions', [ __CLASS__, 'add_order_actions' ] );
 		add_action( 'woocommerce_order_action_get_new_ecpay_no', [ 'RY_ECPay_Shipping_Api', 'get_code' ] );
 		add_action( 'woocommerce_order_action_get_new_ecpay_no_cod', [ 'RY_ECPay_Shipping_Api', 'get_code_cod' ] );
+		add_action( 'woocommerce_order_action_woomp_ecpay_confirm_retry', [ 'RY_ECPay_Shipping_Api', 'retry_after_confirm' ] );
 		add_action( 'woocommerce_order_action_send_at_cvs_email', [ 'RY_ECPay_Shipping', 'send_at_cvs_email' ] );
 
 		// 訂單批量處理（傳統 + HPOS 雙重註冊）
@@ -195,6 +198,9 @@ final class RY_ECPay_Shipping_admin {
 				$order_actions['get_new_ecpay_no'] = __( 'Get new Ecpay shipping no', 'ry-woocommerce-tools' );
 				if ( RY_ECPay_Shipping::is_cod_order( $theorder ) ) {
 					$order_actions['get_new_ecpay_no_cod'] = __( 'Get new Ecpay shipping no with cod', 'ry-woocommerce-tools' );
+				}
+				if ( RY_ECPay_Shipping_Api::has_unknown_attempt( $theorder ) ) {
+					$order_actions['woomp_ecpay_confirm_retry'] = RY_ECPay_Shipping_Api::get_confirm_retry_label();
 				}
 				if ( $theorder->has_status( [ 'ry-at-cvs' ] ) ) {
 					$order_actions['send_at_cvs_email'] = __( 'Resend at cvs notification', 'ry-woocommerce-tools' );
@@ -388,9 +394,7 @@ final class RY_ECPay_Shipping_admin {
 			return $redirect_to;
 		}
 
-		foreach ( $post_ids as $post_id ) {
-			RY_ECPay_Shipping_Api::get_code( $post_id, 'get_new_ecpay_no_cod' === $action );
-		}
+		RY_ECPay_Shipping_Bulk::start( (array) $post_ids, 'get_new_ecpay_no_cod' === $action );
 
 		// HPOS 相容：使用 Helper 取得訂單列表 URL
 		$order_list_url = Woomp_HPOS_Helper::get_order_list_url();
