@@ -7,13 +7,6 @@ use GuzzleHttp;
 
 class EzpayApi implements ApiRequest
 {
-	/**
-	 * 等待 ezPay 回應的秒數上限（Woomp 修改，issue #202）
-	 *
-	 * guzzle 預設不逾時。必須小於 WOOMPEZPAYINVOICE\APIs\InvoiceLock::TTL，等待期間鎖才不會過期。
-	 */
-	public const TIMEOUT = 60;
-
 	private $instance;
 
 	/**
@@ -33,8 +26,6 @@ class EzpayApi implements ApiRequest
 
 		$this->httpClient = new GuzzleHttp\Client([
 			'base_uri' => $apiGate ?? 'https://inv.ezpay.com.tw/Api/',
-			'connect_timeout' => 15,
-			'timeout' => self::TIMEOUT,
 		]);
 	}
 
@@ -54,17 +45,13 @@ class EzpayApi implements ApiRequest
 
 		$response = json_decode($response->getBody()->getContents());
 
-		// 不是 ezPay 的回應格式（例如閘道的錯誤頁），不可當成成功或失敗（Woomp 修改，issue #202）
-		if (!is_object($response) || empty($response->Status) || !is_string($response->Status)) {
-			throw new \Exception('串接回應格式錯誤');
-		}
-
-		$result = $response->Result ?? null;
 
 		$response = (object) [
 			'status' => $response->Status,
-			'message' => $response->Message ?? '',
-			'result' => is_string($result) ? json_decode($result) : null, // 原回應只為 string，需再次 json_decode
+			'message' => $response->Message,
+			'result' => is_array($response->Result) && !count($response->Result)
+				? null
+				: json_decode($response->Result), // 原回應只為 string，需再次 json_decode
 		];
 
 		if ($response->status == 'SUCCESS' && $doCheckCode) {

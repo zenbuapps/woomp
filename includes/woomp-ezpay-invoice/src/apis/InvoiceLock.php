@@ -11,7 +11,7 @@ defined( 'ABSPATH' ) || exit;
  * GET_LOCK() 綁在資料庫連線上，Galera 叢集、連線代理（ProxySQL、讀寫分離）不支援或不可靠，
  * 等待 ezPay 時資料庫斷線重連也會默默失去鎖。
  *
- * 行程中止時沒有人釋放，鎖在 TTL 秒後可被搶走。TTL 必須大於 EzpayApi::TIMEOUT，
+ * 行程中止時沒有人釋放，鎖在 TTL 秒後可被搶走。TTL 必須大於 EzPayClient 最長的等待時間，
  * 並在每次連線 ezPay 之前延長，所以等待回應的期間鎖不會過期。
  */
 final class InvoiceLock {
@@ -25,6 +25,11 @@ final class InvoiceLock {
 	 * 有效秒數
 	 */
 	public const TTL = 180;
+
+	/**
+	 * 過期多久的鎖視為殘留，由別張訂單順手刪除
+	 */
+	private const STALE_SECONDS = 86400;
 
 	/**
 	 * Option 名稱
@@ -114,6 +119,28 @@ final class InvoiceLock {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $this->name, $this->token ) );
 		$this->token = '';
+
+		self::delete_stale();
+	}
+
+	/**
+	 * 刪除行程中止後殘留的鎖
+	 *
+	 * 同一張訂單再次開立時會接手自己的鎖；沒有再開立過的訂單才會殘留。
+	 * 先查詢再逐筆刪除，不用範圍 DELETE，避免卡住其他訂單正在寫入的鎖。
+	 *
+	 * @return void
+	 */
+	private static function delete_stale(): void {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s AND CAST( SUBSTRING_INDEX( option_value, '|', 1 ) AS UNSIGNED ) < %d LIMIT 20", $wpdb->esc_like( self::PREFIX ) . '%', time() - self::STALE_SECONDS ) );
+		foreach ( (array) $rows as $row ) {
+			// 比對舊值：剛好被接手的鎖不會被刪掉。
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $row->option_name, $row->option_value ) );
+		}
 	}
 
 	/**

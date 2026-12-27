@@ -12,6 +12,7 @@
  * @package Woomp\Tests\Integration
  */
 
+use WOOMPEZPAYINVOICE\APIs\EzPayClient;
 use WOOMPEZPAYINVOICE\APIs\EzPayInvoiceHandler;
 use WOOMPEZPAYINVOICE\APIs\InvoiceLock;
 use WOOMPEZPAYINVOICE\ShopOrder\Admin;
@@ -610,7 +611,24 @@ final class EzpayInvoiceDuplicateTest extends WP_UnitTestCase {
 		$this->assertFalse( ( new InvoiceLock( 1 ) )->acquire() );
 		$second->release();
 		$this->assertTrue( $first->acquire() );
-		$this->assertGreaterThan( InvoicePorter\EzpayApi::TIMEOUT, InvoiceLock::TTL );
+		$this->assertGreaterThan( EzPayClient::TIMEOUT * ( 1 + EzPayClient::MAX_REDIRECTS ), InvoiceLock::TTL, '最長的等待時間要比鎖短' );
+	}
+
+	/**
+	 * @testdox 用完的鎖會刪除；行程中止殘留的鎖過期一天後由別張訂單清掉，沒過期的不動
+	 */
+	public function test_lock_leaves_no_residue() {
+		global $wpdb;
+		$rows = static function () use ( $wpdb ) {
+			return $wpdb->get_col( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE 'woomp\\_ezpay\\_invoice\\_lock\\_%' ORDER BY option_name" );
+		};
+		$wpdb->insert( $wpdb->options, [ 'option_name' => 'woomp_ezpay_invoice_lock_901', 'option_value' => ( time() - 90000 ) . '|dead' ] );
+		$wpdb->insert( $wpdb->options, [ 'option_name' => 'woomp_ezpay_invoice_lock_902', 'option_value' => ( time() - 60 ) . '|recent' ] );
+		$wpdb->insert( $wpdb->options, [ 'option_name' => 'woomp_ezpay_invoice_lock_903', 'option_value' => ( time() + 100 ) . '|active' ] );
+
+		$this->get_handler()->generate_invoice( $this->make_order() );
+		$this->assertCount( 1, $this->ezpay->created );
+		$this->assertSame( [ 'woomp_ezpay_invoice_lock_902', 'woomp_ezpay_invoice_lock_903' ], $rows() );
 	}
 
 	/**
@@ -645,5 +663,72 @@ final class EzpayInvoiceDuplicateTest extends WP_UnitTestCase {
 		$this->get_handler()->generate_invoice( $id );
 		$this->assertStringContainsString( '另一個操作', $void );
 		$this->assertSame( 'AB00000001', $this->number( $id ) );
+	}
+
+	/**
+	 * @testdox 作廢等太久、期間已重開新發票時，舊的作廢不可清掉新號碼
+	 * @dataProvider storages
+	 */
+	public function test_late_void_keeps_new_number( string $hpos ) {
+		$id = $this->make_order( $hpos );
+		$this->get_handler()->generate_invoice( $id );
+		$fake = new class( function () use ( $id ) {
+			$order = wc_get_order( $id );
+			$order->update_meta_data( '_ezpay_invoice_number', 'ZZ00000009' );
+			$order->save();
+		} ) extends Woomp_Void_Fake {};
+		( new EzPayInvoiceHandler( $fake ) )->invalid_invoice( $id );
+		$this->assertSame( 'ZZ00000009', $this->number( $id ) );
+	}
+
+	/**
+	 * @testdox 作廢逾時不會讓頁面出錯：保留發票號碼、寫備註，可以再作廢一次
+	 */
+	public function test_void_timeout() {
+		$id = $this->make_order();
+		$this->get_handler()->generate_invoice( $id );
+		$fake    = new Woomp_Void_Fake( function () {
+			throw new RuntimeException( 'cURL error 28' );
+		} );
+		$message = ( new EzPayInvoiceHandler( $fake ) )->invalid_invoice( $id );
+		$this->assertStringContainsString( '請稍後再作廢一次', $message );
+		$this->assertSame( 'AB00000001', $this->number( $id ) );
+		$this->assertStringContainsString( 'cURL error 28', wc_get_order_notes( [ 'order_id' => $id ] )[0]->content );
+
+		$this->get_handler()->invalid_invoice( $id );
+		$this->assertSame( '', $this->number( $id ) );
+	}
+}
+
+/**
+ * 作廢時先執行指定動作再回成功的假 ezPay
+ */
+class Woomp_Void_Fake {
+	/** @var callable */
+	private $during;
+
+	public function __construct( callable $during ) {
+		$this->during = $during;
+	}
+
+	public function info( $data ) {
+		return $this;
+	}
+
+	public function invalid( $data ) {
+		( $this->during )();
+		return $this;
+	}
+
+	public function getResult( $key = null ) {
+		return 'X';
+	}
+
+	public function getResponse() {
+		return (object) [ 'code' => 'SUCCESS', 'result' => (object) [ 'InvoiceNumber' => 'AB00000001', 'CreateTime' => '2026-12-27 10:00:00' ] ];
+	}
+
+	public function isOK() {
+		return true;
 	}
 }

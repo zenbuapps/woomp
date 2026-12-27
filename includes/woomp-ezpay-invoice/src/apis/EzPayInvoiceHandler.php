@@ -4,7 +4,6 @@ namespace WOOMPEZPAYINVOICE\APIs;
 
 use Automattic\WooCommerce\Internal\DataStores\Orders\OrdersTableDataStore;
 use Automattic\WooCommerce\Utilities\OrderUtil;
-use InvoicePorter\EzpayInvoice;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -30,7 +29,7 @@ class EzPayInvoiceHandler {
 	private const UNRESOLVED = [ 'sending', 'unknown' ];
 
 	/**
-	 * 送出後多久內查無發票都不算數（ezPay 可能還在處理），必須大於 EzpayApi::TIMEOUT
+	 * 送出後多久內查無發票都不算數（ezPay 可能還在處理），必須大於 EzPayClient 最長的等待時間
 	 */
 	private const SETTLE_SECONDS = 180;
 
@@ -61,7 +60,7 @@ class EzPayInvoiceHandler {
 	/**
 	 * Construct
 	 *
-	 * @param object|null $invoice 測試時可注入假的 EzpayInvoice；未傳入時依設定建立真正的 API 物件。
+	 * @param object|null $invoice 測試時可注入假的 API 物件；未傳入時依設定建立真正的 API 物件。
 	 */
 	public function __construct( $invoice = null ) {
 		if ( null !== $invoice ) {
@@ -84,7 +83,7 @@ class EzPayInvoiceHandler {
 			];
 			$is_production = true;
 		}
-		$this->invoice = new EzpayInvoice( $account, $is_production );
+		$this->invoice = new EzPayClient( $account, $is_production );
 	}
 
 	/**
@@ -830,6 +829,11 @@ class EzPayInvoiceHandler {
 		try {
 			$order->read_meta_data( true );
 			return $this->void_invoice( $order );
+		} catch ( \Throwable $e ) {
+			// 逾時或回應無法判讀：保留發票號碼，再按一次作廢即可（已作廢過 ezPay 會回 LIB10005）。
+			$message = '沒有收到 ezPay 的作廢結果，請稍後再作廢一次。';
+			$order->add_order_note( 'ezPay電子發票作廢結果<br>' . $message . '<br>' . esc_html( $e->getMessage() ) );
+			return '作廢結果：' . $message;
 		} finally {
 			$lock->release();
 		}
@@ -889,9 +893,16 @@ class EzPayInvoiceHandler {
 	/**
 	 * 作廢完成後清空發票資料，並將狀態設為未開立
 	 *
+	 * 作廢要連線多次，等待可能比鎖久；這段時間內若已重開新發票，不可清掉新的號碼。
+	 *
 	 * @param \WC_Order $order 訂單。
 	 */
 	private function clear_invoice_meta( $order ) {
+		$state = self::read_state( $order->get_id() );
+		if ( $state && '' !== $state['number'] && $state['number'] !== (string) $order->get_meta( '_ezpay_invoice_number' ) ) {
+			return;
+		}
+
 		$order->update_meta_data( '_ezpay_invoice_number', '' );
 		$order->update_meta_data( '_ezpay_invoice_result', '' );
 		$order->update_meta_data( '_ezpay_invoice_status', '0' );
