@@ -70,6 +70,10 @@ woomp/
 ### 設定驅動的模組載入
 子外掛在 `init.php` 中根據 `get_option('wc_woomp_setting_*')` / `get_option('wc_woomp_enabled_*')` 的值條件式載入。每個金流服務商可從 WooCommerce > 設定 > 好用版擴充 獨立啟用或停用。
 
+### 相容性工作只排一筆
+
+`Compatibility::compatibility_action_scheduler()` 掛在 `init`，每個請求都會執行；`woomp_compatibility_action_scheduled` 要等工作執行完才更新。排程沒在執行時，只看這個標記會每個請求多排一筆，所以排入前要先查有沒有待執行或執行中的工作，並用 options 的鎖（`woomp_compatibility_schedule_lock`，60 秒）擋同時進來的請求。已累積的重複工作不主動刪除。測試見 `CompatibilityScheduleTest`。
+
 ### Loader Pattern
 `Woomp_Loader`（`includes/class-woomp-loader.php`）集中管理 WordPress action/filter 的註冊。透過 `add_action()`/`add_filter()` 方法收集 Hook，再於 `run()` 中批次註冊。
 
