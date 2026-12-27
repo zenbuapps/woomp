@@ -3,6 +3,7 @@
 namespace WOOMPECPAYINVOICE\ShopOrder;
 
 use WOOMPECPAYINVOICE\APIs\EcpayInvoiceHandler;
+use WOOMPECPAYINVOICE\APIs\EcpayInvoiceIssuer;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -32,12 +33,20 @@ class Ajax {
 			\wp_die();
 		}
 
-		$update_result = $this->update_invoice_data();
-
 		$order_id = (int) ( $_POST['orderId'] ?? 0 ); // phpcs:ignore
+
+		// 已有發票時先擋下，才不會連訂單上的發票資料都被改掉。
+		if ( $this->invoice_handler->get_issuer()->has_valid_invoice( $order_id ) ) {
+			\wp_send_json_error( EcpayInvoiceIssuer::get_exists_message() );
+		}
+
+		$update_result = $this->update_invoice_data();
 
 		if ( $update_result ) {
 			$msg = $this->invoice_handler->generate_invoice( $order_id );
+			if ( $this->invoice_handler->is_issue_blocked() ) {
+				\wp_send_json_error( $msg );
+			}
 			\wp_send_json_success( $msg );
 		} else {
 			\wp_send_json_error( __( '發票資料更新失敗！', 'woomp' ) );

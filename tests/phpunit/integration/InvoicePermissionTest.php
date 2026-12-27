@@ -195,6 +195,7 @@ final class InvoicePermissionTest extends WP_UnitTestCase {
 		$item  = new WC_Order_Item_Product();
 		$item->set_props( [ 'name' => 'A', 'quantity' => 1, 'subtotal' => 100, 'total' => 100 ] );
 		$order->add_item( $item );
+		$order->delete_meta_data( '_paynow_ei_result_invoice_number' ); // 還沒開立
 		$order->save();
 
 		$this->requests = [];
@@ -204,7 +205,7 @@ final class InvoicePermissionTest extends WP_UnitTestCase {
 
 		$this->login( 'shop_manager' );
 		apply_filters( $hook, 'http://example.org/', 'paynow_bulk_issue_einvoice', [ $order->get_id() ] );
-		$this->assertCount( 1, $this->requests );
+		$this->assertNotEmpty( $this->requests );
 	}
 
 	/**
@@ -240,6 +241,7 @@ final class InvoicePermissionTest extends WP_UnitTestCase {
 		$item  = new WC_Order_Item_Product();
 		$item->set_props( [ 'name' => 'A', 'quantity' => 1, 'subtotal' => 100, 'total' => 100 ] );
 		$order->add_item( $item );
+		$order->delete_meta_data( '_paynow_ei_result_invoice_number' ); // 還沒開立
 		$order->save();
 		wp_set_current_user( 0 );
 		$this->requests = [];

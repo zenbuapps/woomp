@@ -162,7 +162,9 @@ class Admin {
 	 * @return void
 	 */
 	public function confirm_reissue( $order ): void {
-		$this->get_handler()->reissue_after_confirm( $order->get_id() );
+		if ( \Woomp_Invoice_Permission::can_edit_order( $order->get_id() ) ) {
+			$this->get_handler()->reissue_after_confirm( $order->get_id() );
+		}
 	}
 
 	/**

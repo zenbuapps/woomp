@@ -40,6 +40,9 @@ class Admin {
 		add_action( 'woocommerce_process_shop_order_meta', [ $class, 'update_invoice_data_hpos' ], 10, 2 );
 		add_action( 'admin_init', [ $class, 'update_invoice_exist_data' ], 20 );
 
+		// 上次開立結果不明時，讓店家確認後重新開立
+		( new EcpayInvoiceHandler() )->get_issuer()->register_hooks();
+
 		if ( 'auto' === get_option( 'wc_woomp_ecpay_invoice_issue_mode' ) ) {
 			$invoice_issue_at = str_replace( 'wc-', '', get_option( 'wc_woomp_ecpay_invoice_issue_at' ) );
 			add_action( 'woocommerce_order_status_' . $invoice_issue_at, [ $class, 'issue_invoice' ], 10, 1 );

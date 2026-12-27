@@ -17,7 +17,7 @@ defined( 'ABSPATH' ) || exit;
 final class InvoiceLock {
 
 	/**
-	 * 鎖的 option 名稱前綴
+	 * 鎖的 option 名稱前綴（ezPay）
 	 */
 	private const PREFIX = 'woomp_ezpay_invoice_lock_';
 
@@ -39,6 +39,13 @@ final class InvoiceLock {
 	private $name;
 
 	/**
+	 * Option 名稱前綴，每家發票服務各自一組
+	 *
+	 * @var string
+	 */
+	private $prefix;
+
+	/**
 	 * 目前持有的憑證（到期時間|亂數），空字串代表沒有持有
 	 *
 	 * @var string
@@ -55,10 +62,12 @@ final class InvoiceLock {
 	/**
 	 * Construct
 	 *
-	 * @param int $order_id 訂單 ID.
+	 * @param int    $order_id 訂單 ID.
+	 * @param string $prefix   Option 名稱前綴.
 	 */
-	public function __construct( int $order_id ) {
-		$this->name = self::PREFIX . $order_id;
+	public function __construct( int $order_id, string $prefix = self::PREFIX ) {
+		$this->prefix = $prefix;
+		$this->name   = $prefix . $order_id;
 	}
 
 	/**
@@ -120,7 +129,7 @@ final class InvoiceLock {
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $this->name, $this->token ) );
 		$this->token = '';
 
-		self::delete_stale();
+		$this->delete_stale();
 	}
 
 	/**
@@ -131,11 +140,11 @@ final class InvoiceLock {
 	 *
 	 * @return void
 	 */
-	private static function delete_stale(): void {
+	private function delete_stale(): void {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s AND CAST( SUBSTRING_INDEX( option_value, '|', 1 ) AS UNSIGNED ) < %d LIMIT 20", $wpdb->esc_like( self::PREFIX ) . '%', time() - self::STALE_SECONDS ) );
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s AND CAST( SUBSTRING_INDEX( option_value, '|', 1 ) AS UNSIGNED ) < %d LIMIT 20", $wpdb->esc_like( $this->prefix ) . '%', time() - self::STALE_SECONDS ) );
 		foreach ( (array) $rows as $row ) {
 			// 比對舊值：剛好被接手的鎖不會被刪掉。
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
