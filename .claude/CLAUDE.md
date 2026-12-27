@@ -116,6 +116,18 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 
 `woomp_ecpay_shipping_status_blocked_from` filter（`$blocked, $new_status, $order, $ipn_info`）可調整清單。貨態 meta 與「shipping status from … to …」備註照舊每次更新。測試見 `EcpayShippingStatusTransitionTest`。
 
+### 綠界取號：先存交易編號、沒有明確結果就查詢（issue #204）
+
+`RY_ECPay_Shipping_Api::request_code()` 是所有取號的入口並回傳結果；`get_code()` 只是包一層，回傳值維持原樣（找不到訂單 `false`，其他 `null`）。
+
+- **送出前先存 `MerchantTradeNo`** 到 `_woomp_ecpay_shipping_attempts`（狀態 `sending`／`success`／`failed`／`not_found`／`unknown`），所以逾時或程式中途斷掉也查得到。紀錄帶 `order_id`，複製訂單帶過去的不採用。
+- 逾時、非 200、格式不對時用 `Helper/QueryLogisticsTradeInfo/V5` 查：查到就補存單號；**實測查無訂單是 HTTP 500 加 `0|找不到訂單`（文件沒寫）**，只有這個內容才算「確認沒建單」，其他錯誤一律是結果不明。查詢回應要驗 CheckMacValue，且不可 `parse_str()`。查詢的 `LogisticsType` 是 `CVS_UNIMARTC2C` 這種合併格式，要拆開。
+- **再次取號前先釐清舊紀錄**：`sending`／`unknown`／`not_found`（10 分鐘內）都會再查一次，查到就補存、不另外建單。仍查不出來就不建單（批次、單張、自動取號都一樣），要用訂單動作 `woomp_ecpay_confirm_retry`（結果不明時才出現）由店家確認後繼續。
+- 每張訂單有取號鎖（options `woomp_ecpay_shipping_lock_{訂單ID}`，120 秒），同時送出只有一個會建單。
+- 失敗一律寫訂單備註。多件（`no_count`）中途結果不明就停止送出其餘幾件。
+
+**批次**（`RY_ECPay_Shipping_Bulk`）：每次批次是一份工作，存在操作者自己的 user meta `woomp_ecpay_bulk_{id}`，每張處理完就存。送出批次的請求只處理 5 秒，其餘由訂單列表頁的 AJAX 接著做，所以不會因閘道逾時而沒有結果。已有單號的跳過；連續 3 張結果不明先暫停；超過 10 分鐘沒進度要按「繼續」。全部成功的結果顯示一次就刪，其他留到關閉或滿一天。中華郵政批次列印仍走 `get_code()`。測試見 `EcpayBulkShippingResultTest`。
+
 ### 綠界超商取貨到期提醒由店家填天數（issue #201）
 
 綠界的貨態通知與查詢 API 都沒有取貨期限，所以由店家在「物流設定 > 綠界」填各超商取貨天數，外掛自己算。程式在 `RY_ECPay_Shipping_Pickup_Reminder`；`Woomp_Admin::set_ecpay_cvs_get_remind()`／`set_ecpay_cvs_get_expired()` 仍由 `wmp_cron_every_morning` 觸發，改呼叫它的 `send()`。
