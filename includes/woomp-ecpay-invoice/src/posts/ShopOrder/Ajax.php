@@ -67,12 +67,26 @@ class Ajax {
 
 		if ( ! empty( $order_id ) ) {
 			$msg = $this->invoice_handler->invalid_invoice( $order_id );
-			\wp_send_json_success( $msg );
+			\wp_send_json_success( self::to_plain_text( (string) $msg ) );
 		}
 
 		\wp_die();
 	}
 
+
+	/**
+	 * 把訂單備註用的 HTML 轉成提示視窗用的純文字
+	 *
+	 * 提示視窗是瀏覽器的 alert()，只能顯示純文字：<br> 換成換行，其他標籤拿掉。
+	 * 綠界回傳的文字在組備註時已跳脫，這裡最後才還原，所以內容裡的標籤會原樣顯示成文字，不會被當成 HTML。
+	 *
+	 * @param string $html 訂單備註.
+	 * @return string
+	 */
+	private static function to_plain_text( string $html ): string {
+		$text = wp_strip_all_tags( preg_replace( '#<br\s*/?>#i', "\n", $html ) );
+		return html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+	}
 
 	/**
 	 * Ajax 更新發票資料

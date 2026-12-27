@@ -237,8 +237,8 @@ class EcpayInvoiceHandler {
 
 			// 於備註區寫入發票資訊
 			$invoice_number  = $return_info['InvoiceNumber'] ?? $invoice_number;
-			$invoice_message = $return_info['RtnMsg'] ?? ( '沒有收到綠界的作廢結果，請稍後再作廢一次。' . $msg );
-			$invoiceNote     = __( '<b>Ecpay invalid invoice result</b>', 'woomp' ) . __( '<br>Invoice Number: ', 'woomp' ) . $invoice_number . __( '<br>Invoice Message: ', 'woomp' ) . $invoice_message;
+			$invoice_message = $return_info['RtnMsg'] ?? ( '沒有收到綠界的作廢結果，請稍後再作廢一次。' . str_replace( '<br>', '、', $msg ) );
+			$invoiceNote     = __( '<b>Ecpay invalid invoice result</b>', 'woomp' ) . __( '<br>Invoice Number: ', 'woomp' ) . esc_html( $invoice_number ) . __( '<br>Invoice Message: ', 'woomp' ) . esc_html( $invoice_message );
 			$order->add_order_note( $invoiceNote );
 
 			if ( isset( $return_info['RtnCode'] ) && in_array( $return_info['RtnCode'], [ '1', '5070453' ] ) ) {
