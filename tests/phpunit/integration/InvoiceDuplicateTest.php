@@ -40,6 +40,14 @@ final class InvoiceDuplicateTest extends WP_UnitTestCase {
 		$this->platform = new Woomp_Fake_Invoice_Platform();
 		add_filter( 'pre_http_request', [ $this->platform, 'handle' ], 10, 3 );
 		add_filter( 'pre_option_woocommerce_custom_orders_table_enabled', [ $this, 'get_hpos' ] );
+		// 綠界自訂編號只有「秒數＋兩位亂數」可以區別，測試在同一秒內重開時約 1/90 會撞號；每次給不同前綴就不會。
+		$serial = 0;
+		add_filter(
+			'pre_option_wc_woomp_ecpay_invoice_order_prefix',
+			static function () use ( &$serial ) {
+				return 'T' . ( ++$serial ) . 'N';
+			}
+		);
 		update_option( 'wc_settings_tab_mem_cid', 'M1' );
 		update_option( 'wc_settings_tab_issue_at', 'completed' );
 		update_option( 'wc_woomp_ecpay_invoice_testmode_enabled', 'yes' );
@@ -48,6 +56,7 @@ final class InvoiceDuplicateTest extends WP_UnitTestCase {
 
 	public function tearDown(): void {
 		remove_all_filters( 'pre_http_request' );
+		remove_all_filters( 'pre_option_wc_woomp_ecpay_invoice_order_prefix' );
 		remove_filter( 'pre_option_woocommerce_custom_orders_table_enabled', [ $this, 'get_hpos' ] );
 		remove_all_filters( 'wp_doing_ajax' );
 		remove_all_filters( 'wp_die_ajax_handler' );
