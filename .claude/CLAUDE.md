@@ -196,6 +196,13 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 - PayNow 批次逐筆開立，跳過已開立的並在通知列出；連續 3 張結果不明就停止。
 - 測試見 `InvoiceDuplicateTest`（假平台 `tests/phpunit/support/FakeInvoicePlatform.php`）；真實行程並行用 `wp eval-file tests/standalone/invoice-concurrency.php`（只在測試站跑）。
 
+### ezPay、綠界發票後台操作（HPOS、列表開立）
+
+- HPOS 列表的欄位 callback 收到的是 **`WC_Order` 物件**，不是 ID；按鈕的 value 一律用 `$order->get_id()`。
+- 訂單編輯頁的發票區塊在 `Field::set_metabox()`（`current_screen`）。HPOS 用 `Woomp_HPOS_Helper::get_editing_order_id()` 判斷，直接 `add_meta_box()`；**不可用 `ODS\Metabox`**，它的 `save()` 依賴全域 `$post`。傳統編輯頁維持用套件。
+- 訂單列表沒有發票欄位，JS 只送訂單 ID。伺服器端由 `Woomp_Invoice_Data::merge()` 決定怎麼更新：沒有送類型就保留客人結帳填的資料，訂單沒有資料才寫入預設值；換了類型就清空其他類型的欄位（綠界看到統編就會開成公司發票）。舊版綠界外掛的資料，從列表開立時先用 `Admin::convert_legacy_invoice_data()` 轉換。
+- 測試見 `InvoiceAdminHposTest`。
+
 ### PayNow 電子發票不送買家地址
 
 外掛不寄紙本發票，`Paynow_Einvoice::get_buyer_addr()` 預設回傳空字串（issue #150；以前送 `BRING` + 帳單地址，只是讓 PayNow 多存一份個資）。需要時用 `paynow_ei_send_buyer_address` filter 回 true 恢復。每列明細送出前經 `paynow_ei_invoice_data` filter（`$data, $order, $order_item`，值不含 `'` 前綴）；PayNow 的 csvStr **依位置解析**，`format_invoice_row()` 固定 17 欄的順序，filter 移除的欄位送空值、多加的忽略，逗號／換行換成空白。測試見 `PaynowEinvoiceBuyerDataTest`（攔 `pre_http_request` 解 csvStr）。

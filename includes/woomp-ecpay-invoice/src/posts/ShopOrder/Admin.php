@@ -96,12 +96,15 @@ class Admin {
 	 * 後台訂單列表增加開立發票按鈕
 	 *
 	 * @param string $column 欄位名稱
-	 * @param int    $post_id POST ID
+	 * @param int|\WC_Order $post_id 訂單 ID；HPOS 列表傳入的是訂單物件
 	 * @return void
 	 */
 	public function shop_order_column( $column, $post_id ): void {
+		if ( 'wmp_invoice_no' !== $column ) {
+			return;
+		}
 		$order = \wc_get_order( $post_id );
-		if ( 'wmp_invoice_no' !== $column || '0' === $order->get_total() ) {
+		if ( ! $order || '0' === $order->get_total() ) {
 			return;
 		}
 		$ecpay_invoice_data   = $order->get_meta( '_ecpay_invoice_data' );
@@ -113,13 +116,13 @@ class Admin {
 			echo \esc_html( $order->get_meta( '_ecpay_invoice_number' ) );
 			printf(
 				/*html*/'<br><button type="button" class="button btnInvalidInvoice" value="%1$s">%2$s</button>',
-				\esc_attr( $post_id ),
+				\esc_attr( $order->get_id() ),
 				\__( 'Invalid invoice', 'woomp' )
 			);
 		} else {
 			printf(
 				/*html*/'<button type="button" class="button btnGenerateInvoice" value="%1$s" data-invoice_type="%2$s" data-invoice_tax_id="%3$s" data-invoice_company_name="%4$s">%5$s</button>',
-				\esc_attr( $post_id ),
+				\esc_attr( $order->get_id() ),
 				\esc_attr( $invoice_type ),
 				\esc_attr( $invoice_tax_id ),
 				\esc_attr( $invoice_company_name ),
@@ -211,70 +214,80 @@ class Admin {
 		}
 
 		if ( get_option( 'wc_woomp_enabled_ecpay_invoice' ) && $is_order_edit && $order ) {
-			$invoice_data = [];
+			$this->convert_legacy_invoice_data( $order );
+		}
+	}
 
-			// 電子發票類型.
-			if ( $order->get_meta( '_invoice_type' ) && ! empty( $order->get_meta( '_invoice_type' ) ) ) {
+	/**
+	 * 把舊版綠界發票外掛的發票資料轉成目前的格式，轉過或沒有舊資料時不動作
+	 *
+	 * @param \WC_Order $order 訂單.
+	 * @return void
+	 */
+	public function convert_legacy_invoice_data( \WC_Order $order ): void {
+		$invoice_data = [];
 
-				if ( 'personal' === $order->get_meta( '_invoice_type' ) ) {
-					$invoice_data['_invoice_type'] = 'individual';
-				} else {
-					$invoice_data['_invoice_type'] = $order->get_meta( '_invoice_type' );
+		// 電子發票類型.
+		if ( $order->get_meta( '_invoice_type' ) && ! empty( $order->get_meta( '_invoice_type' ) ) ) {
+
+			if ( 'personal' === $order->get_meta( '_invoice_type' ) ) {
+				$invoice_data['_invoice_type'] = 'individual';
+			} else {
+				$invoice_data['_invoice_type'] = $order->get_meta( '_invoice_type' );
+			}
+
+			// 個人發票類型.
+			if ( $order->get_meta( '_invoice_carruer_type' ) && ! empty( $order->get_meta( '_invoice_carruer_type' ) ) ) {
+				switch ( $order->get_meta( '_invoice_carruer_type' ) ) {
+					case 'ecpay_host':
+						$invoice_data['_invoice_individual'] = '雲端發票';
+						break;
+					case 'MOICA':
+						$invoice_data['_invoice_individual'] = '自然人憑證';
+						break;
+					case 'phone_barcode':
+						$invoice_data['_invoice_individual'] = '手機條碼';
+						break;
+					default:
+						// code...
+						break;
 				}
+			}
 
-				// 個人發票類型.
-				if ( $order->get_meta( '_invoice_carruer_type' ) && ! empty( $order->get_meta( '_invoice_carruer_type' ) ) ) {
-					switch ( $order->get_meta( '_invoice_carruer_type' ) ) {
-						case 'ecpay_host':
-							$invoice_data['_invoice_individual'] = '雲端發票';
-							break;
-						case 'MOICA':
-							$invoice_data['_invoice_individual'] = '自然人憑證';
-							break;
-						case 'phone_barcode':
-							$invoice_data['_invoice_individual'] = '手機條碼';
-							break;
-						default:
-							// code...
-							break;
-					}
-				}
+			// 載具.
+			if ( $order->get_meta( '_invoice_carruer_no' ) && ! empty( $order->get_meta( '_invoice_carruer_no' ) ) ) {
+				$invoice_data['_invoice_carrier'] = $order->get_meta( '_invoice_carruer_no' );
+			}
 
-				// 載具.
-				if ( $order->get_meta( '_invoice_carruer_no' ) && ! empty( $order->get_meta( '_invoice_carruer_no' ) ) ) {
-					$invoice_data['_invoice_carrier'] = $order->get_meta( '_invoice_carruer_no' );
-				}
+			// 統一編號.
+			if ( $order->get_meta( '_invoice_no' ) && ! empty( $order->get_meta( '_invoice_no' ) ) ) {
+				$invoice_data['_invoice_tax_id'] = $order->get_meta( '_invoice_no' );
+			}
 
-				// 統一編號.
-				if ( $order->get_meta( '_invoice_no' ) && ! empty( $order->get_meta( '_invoice_no' ) ) ) {
-					$invoice_data['_invoice_tax_id'] = $order->get_meta( '_invoice_no' );
-				}
+			// 公司名稱.
+			if ( $order->get_meta( '_invoice_no' ) && empty( $invoice_data['_invoice_company_name'] ) && ! empty( $order->get_meta( '_invoice_no' ) ) ) {
+				$options = [
+					'method'  => 'GET',
+					'timeout' => 60,
+					'headers' => [
+						'Content-Type' => 'application/json',
+					],
+				];
 
-				// 公司名稱.
-				if ( $order->get_meta( '_invoice_no' ) && empty( $invoice_data['_invoice_company_name'] ) && ! empty( $order->get_meta( '_invoice_no' ) ) ) {
-					$options = [
-						'method'  => 'GET',
-						'timeout' => 60,
-						'headers' => [
-							'Content-Type' => 'application/json',
-						],
-					];
+				$response = wp_remote_request( 'https://company.g0v.ronny.tw/api/show/' . $order->get_meta( '_invoice_no' ), $options );
+				$resp     = json_decode( wp_remote_retrieve_body( $response ) );
 
-					$response = wp_remote_request( 'https://company.g0v.ronny.tw/api/show/' . $order->get_meta( '_invoice_no' ), $options );
-					$resp     = json_decode( wp_remote_retrieve_body( $response ) );
+				$invoice_data['_invoice_company_name'] = $resp->data->公司名稱 ?? '';
+			}
 
-					$invoice_data['_invoice_company_name'] = $resp->data->公司名稱;
-				}
+			if ( $order->get_meta( '_invoice_donate_no' ) && ! empty( $order->get_meta( '_invoice_donate_no' ) ) ) {
+				$invoice_data['_invoice_donate'] = $order->get_meta( '_invoice_donate_no' );
+			}
 
-				if ( $order->get_meta( '_invoice_donate_no' ) && ! empty( $order->get_meta( '_invoice_donate_no' ) ) ) {
-					$invoice_data['_invoice_donate'] = $order->get_meta( '_invoice_donate_no' );
-				}
-
-				if ( count( $invoice_data ) > 0 ) {
-					$order->update_meta_data( '_ecpay_invoice_data', $invoice_data );
-					$order->delete_meta_data( '_invoice_type' );
-					$order->save();
-				}
+			if ( count( $invoice_data ) > 0 ) {
+				$order->update_meta_data( '_ecpay_invoice_data', $invoice_data );
+				$order->delete_meta_data( '_invoice_type' );
+				$order->save();
 			}
 		}
 	}

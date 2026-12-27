@@ -26,14 +26,20 @@ class Field {
 			return;
 		}
 
-		if ( ! isset( $_GET['post'] ) ) {
+		$hpos_id = \Woomp_HPOS_Helper::get_editing_order_id();
+		if ( ! isset( $_GET['post'] ) && ! $hpos_id ) {
 			return;
 		}
 
 		$screen = \get_current_screen();
 
-		$id              = (int) $_GET['post'];
-		$is_subscription = 'shop_subscription' === $screen->id;
+		$id              = $hpos_id ? $hpos_id : (int) $_GET['post'];
+		$is_subscription = 'shop_subscription' === $screen->id || 'wc-orders--shop_subscription' === ( $_GET['page'] ?? '' );
+
+		// 這裡比 WooCommerce 檢查 HPOS 編輯頁的權限更早執行。
+		if ( $hpos_id && ! \Woomp_Invoice_Permission::can_edit_order( $id ) ) {
+			return;
+		}
 
 		$order_or_subscription = $is_subscription ? \wcs_get_subscription( $id ) : \wc_get_order( $id );
 
@@ -41,7 +47,8 @@ class Field {
 			return;
 		}
 
-		$product_type = '';
+		$product_type         = '';
+		$include_subscription = false;
 
 		if ($order_or_subscription instanceof \WC_Order) {
 			foreach ( $order_or_subscription->get_items() as $item ) {
@@ -59,16 +66,6 @@ class Field {
 				return;
 			}
 		}
-
-		$this->metabox = new Metabox(
-			[
-				'id'       => 'ezpay_invoice',
-				'title'    => __( '藍新 ezPay 電子發票', 'woomp' ),
-				'screen'   => [ 'shop_order', 'shop_subscription' ],
-				'context'  => 'side',
-				'priority' => 'default',
-			]
-		);
 
 		if ( ! $order_or_subscription->get_meta( '_ezpay_invoice_data' ) ) {
 			$order_or_subscription->update_meta_data( '_ezpay_invoice_data', [] );
@@ -150,7 +147,7 @@ class Field {
 		</div>
 		',
 			__( 'Carrier Number', 'woomp' ),
-		$_invoice_carrier,
+		\esc_attr( $_invoice_carrier ),
 		$disable_style
 		);
 
@@ -163,7 +160,7 @@ class Field {
 		</div>
 		',
 			__( 'Company Name', 'woomp' ),
-		$_invoice_company_name,
+		\esc_attr( $_invoice_company_name ),
 		$disable_style
 		);
 
@@ -176,7 +173,7 @@ class Field {
 		</div>
 		',
 			__( 'TaxID', 'woomp' ),
-		$_invoice_tax_id,
+		\esc_attr( $_invoice_tax_id ),
 		$disable_style
 		);
 
@@ -189,7 +186,7 @@ class Field {
 		</div>
 		',
 			__( 'Donate Number', 'woomp' ),
-		$_invoice_donate,
+		\esc_attr( $_invoice_donate ),
 		$disable_style
 		);
 
@@ -197,10 +194,39 @@ class Field {
 
 		$output = ob_get_clean();
 
+		// HPOS 編輯頁不用 Metabox 套件：它儲存時依賴 post，HPOS 沒有。
+		if ( $hpos_id ) {
+			\add_action(
+				'add_meta_boxes_' . $screen->id,
+				static function () use ( $screen, $output ) {
+					\add_meta_box(
+						'ezpay_invoice',
+						__( '藍新 ezPay 電子發票', 'woomp' ),
+						static function () use ( $output ) {
+							echo $output; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+						},
+						$screen->id,
+						'side',
+						'default'
+					);
+				}
+			);
+			return;
+		}
+
+		$this->metabox = new Metabox(
+			[
+				'id'       => 'ezpay_invoice',
+				'title'    => __( '藍新 ezPay 電子發票', 'woomp' ),
+				'screen'   => [ 'shop_order', 'shop_subscription' ],
+				'context'  => 'side',
+				'priority' => 'default',
+			]
+		);
 		$this->metabox->addHtml(
 			[
 				'id'   => 'ezpay_invoice_section',
-				'html' => $output ,
+				'html' => $output,
 			],
 		);
 	}
@@ -221,10 +247,12 @@ class Field {
 				/*html*/'
 				<button class="button save_order button-primary" id="btnUpdateInvoiceDataEzPay" type="button" value="%1$s">%2$s</button>
 				',
-				(int) $_GET['post'],
+				$order_id,
 			'更新訂閱發票資料'
 				);
 		}
+
+		ob_start();
 
 		echo '<div style="display:flex;justify-content:space-between;margin-top:0.5rem;">';
 

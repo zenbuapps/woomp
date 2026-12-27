@@ -107,23 +107,17 @@ class Ajax {
 
 		$order_id = (int) ( $_POST['orderId'] ?? 0 ); // phpcs:ignore
 
-		$invoice_data_keys = [
-			'_invoice_type',
-			'_invoice_individual',
-			'_invoice_carrier',
-			'_invoice_company_name',
-			'_invoice_tax_id',
-			'_invoice_donate',
-		];
-
-		$invoice_data = [];
-		foreach ( $invoice_data_keys as $key ) {
-			$invoice_data[ $key ] = \sanitize_text_field( $_POST[ $key ] ?? '' ); // phpcs:ignore
-		}
-
 		$order = \wc_get_order( $order_id );
 		if ( ! $order ) {
 			return false;
+		}
+		if ( ! $order->get_meta( '_ecpay_invoice_data' ) && ! isset( $_POST['_invoice_type'] ) ) { // phpcs:ignore
+			( new Admin() )->convert_legacy_invoice_data( $order );
+		}
+
+		$invoice_data = \Woomp_Invoice_Data::merge( '_invoice_', $order->get_meta( '_ecpay_invoice_data' ), \wp_unslash( $_POST ), 'individual' ); // phpcs:ignore
+		if ( null === $invoice_data ) {
+			return true;
 		}
 		$order->update_meta_data( '_ecpay_invoice_data', $invoice_data );
 		$order->save();

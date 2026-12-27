@@ -26,14 +26,20 @@ class Field {
 			return;
 		}
 
-		if ( ! isset( $_GET['post'] ) ) {
+		$hpos_id = \Woomp_HPOS_Helper::get_editing_order_id();
+		if ( ! isset( $_GET['post'] ) && ! $hpos_id ) {
 			return;
 		}
 
 		$screen = \get_current_screen();
 
-		$id              = (int) $_GET['post'];
-		$is_subscription = 'shop_subscription' === $screen->id;
+		$id              = $hpos_id ? $hpos_id : (int) $_GET['post'];
+		$is_subscription = 'shop_subscription' === $screen->id || 'wc-orders--shop_subscription' === ( $_GET['page'] ?? '' );
+
+		// 這裡比 WooCommerce 檢查 HPOS 編輯頁的權限更早執行。
+		if ( $hpos_id && ! \Woomp_Invoice_Permission::can_edit_order( $id ) ) {
+			return;
+		}
 
 		$order_or_subscription = $is_subscription ? \wcs_get_subscription( $id ) : \wc_get_order( $id );
 
@@ -60,16 +66,6 @@ class Field {
 				return;
 			}
 		}
-
-		$this->metabox = new Metabox(
-			[
-				'id'       => 'ecpay_invoice',
-				'title'    => __( '綠界電子發票(好用版)', 'woomp' ),
-				'screen'   => [ 'shop_order', 'shop_subscription' ],
-				'context'  => 'side',
-				'priority' => 'default',
-			]
-		);
 
 		if ( ! $order_or_subscription->get_meta( '_ecpay_invoice_data' ) ) {
 			$order_or_subscription->update_meta_data( '_ecpay_invoice_data', [] );
@@ -145,7 +141,7 @@ class Field {
 		</div>
 		',
 			\__( 'Carrier Number', 'woomp' ),
-			$_invoice_carrier
+			\esc_attr( $_invoice_carrier )
 		);
 
 		// 顯示公司名稱
@@ -157,7 +153,7 @@ class Field {
 		</div>
 		',
 			\__( 'Company Name', 'woomp' ),
-			$_invoice_company_name
+			\esc_attr( $_invoice_company_name )
 		);
 
 		// 顯示統一編號
@@ -169,7 +165,7 @@ class Field {
 		</div>
 		',
 			\__( 'TaxID', 'woomp' ),
-			$_invoice_tax_id
+			\esc_attr( $_invoice_tax_id )
 		);
 
 		// 顯示捐贈碼
@@ -181,13 +177,42 @@ class Field {
 		</div>
 		',
 			\__( 'Donate Number', 'woomp' ),
-			$_invoice_donate
+			\esc_attr( $_invoice_donate )
 		);
 
 		echo $this->get_invoice_button( $id, $is_subscription );
 
 		$output = ob_get_clean();
 
+		// HPOS 編輯頁不用 Metabox 套件：它儲存時依賴 post，HPOS 沒有。
+		if ( $hpos_id ) {
+			\add_action(
+				'add_meta_boxes_' . $screen->id,
+				static function () use ( $screen, $output ) {
+					\add_meta_box(
+						'ecpay_invoice',
+						__( '綠界電子發票(好用版)', 'woomp' ),
+						static function () use ( $output ) {
+							echo $output; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+						},
+						$screen->id,
+						'side',
+						'default'
+					);
+				}
+			);
+			return;
+		}
+
+		$this->metabox = new Metabox(
+			[
+				'id'       => 'ecpay_invoice',
+				'title'    => __( '綠界電子發票(好用版)', 'woomp' ),
+				'screen'   => [ 'shop_order', 'shop_subscription' ],
+				'context'  => 'side',
+				'priority' => 'default',
+			]
+		);
 		$this->metabox->addHtml(
 			[
 				'id'   => 'ecpay_invoice_section',
@@ -212,7 +237,7 @@ class Field {
 				/*html*/'
 				<button class="button save_order button-primary" id="btnUpdateInvoiceData" type="button" value="%1$s">%2$s</button>
 				',
-					(int) $_GET['post'], // phpcs:ignore
+					$order_id,
 					'更新訂閱發票資料'
 			);
 		}

@@ -63,14 +63,15 @@ class Admin {
 	}
 
 	public function shop_order_column( $column, $post_id ) {
-		$order = wc_get_order( $post_id );
-		if ( 'wmp_invoice_no' === $column && '0' !== $order->get_total() ) {
+		// HPOS 列表傳入的是訂單物件，不是 ID。
+		$order = 'wmp_invoice_no' === $column ? wc_get_order( $post_id ) : false;
+		if ( $order && '0' !== $order->get_total() ) {
 
 			if ( ! empty( $order->get_meta( '_ezpay_invoice_number' ) ) ) {
 				echo esc_html( $order->get_meta( '_ezpay_invoice_number' ) );
-				echo '<br><button type="button" class="button btnInvalidInvoiceEzPay" value="' . esc_attr( $post_id ) . '">' . __( 'Invalid invoice', 'woomp' ) . '</button>';
+				echo '<br><button type="button" class="button btnInvalidInvoiceEzPay" value="' . esc_attr( $order->get_id() ) . '">' . __( 'Invalid invoice', 'woomp' ) . '</button>';
 			} else {
-				echo '<button type="button" class="button btnGenerateInvoiceEzPay" value="' . esc_attr( $post_id ) . '">' . __( 'Generate invoice', 'woomp' ) . '</button>';
+				echo '<button type="button" class="button btnGenerateInvoiceEzPay" value="' . esc_attr( $order->get_id() ) . '">' . __( 'Generate invoice', 'woomp' ) . '</button>';
 			}
 		}
 	}

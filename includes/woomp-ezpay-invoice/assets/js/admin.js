@@ -25,8 +25,12 @@ jQuery(function ($) {
 					action: "gen_invoice_ezpay",
 					nonce: woomp_ezpay_invoice_params.ajax_nonce,
 					orderId: $(this).val(),
-					_ezpay_invoice_type,
 				};
+				// 訂單列表沒有發票欄位，不送資料，沿用客人結帳時填的內容
+				if (!$('select[name="_ezpay_invoice_type"]').length) {
+					return defaultPayload;
+				}
+				defaultPayload._ezpay_invoice_type = _ezpay_invoice_type;
 
 				switch (_ezpay_invoice_type) {
 					case "individual":
