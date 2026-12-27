@@ -241,6 +241,14 @@ V1（`payuni-credit-subscription`）以前付款成功只把卡設成預設，�
 - **續扣找卡**（`Request::find_renewal_card_token()`）：訂閱 `_payuni_v1_bound_token_id` 綁定的卡（同客人、V1 閘道）→ V1 閘道內的預設卡 → 最新一筆 V1 卡。沒有新 key 的舊訂閱從第 2 層開始，與以前相同；唯一差別是「cwtpfw 與 V1 都是預設」時改用 V1 預設卡（以前落到最新一筆）。
 - 沒有 WCS 時 `get_card_hash()` 照舊回空字串、綁訂閱略過。測試見 `PayuniV1SubscriptionTokenBindingTest`（含 WCS 排程續扣 hook 送出的 CreditHash 解密比對）。
 
+### 最低 PHP 8.0，PayUni enum 分兩份
+
+`woomp.php` 宣告 `Requires PHP: 8.0`。PHP 8.0 讀到 8.1 以上的語法會整頁 500（enum 曾讓 8.0 的結帳頁、付款通知、退款、補查、續扣全掛），wp-env 用較新的 PHP 測不出來，由 `Php80CompatibilityTest` 以 PHP 8.0 規則檢查所有會打包的 PHP 檔。
+
+- `EMode`、`EUseTokenType`、`ECreditTokenType`、`EOrderStatus`：PHP 8.1 以上由 `v3/Shared/Enums/` 的檔案載入 `includes/payuni/enums-php81/` 的原生 enum（這個目錄對 PHP 8.0 是語法錯誤，不可直接 require）；PHP 8.0 用同名檔案裡繼承 `BackedEnumPolyfill` 的類別。兩邊的項目與方法必須一致，測試會比對。
+- 外掛內部一律寫 `EMode::PROD()`，不寫 `EMode::PROD`：PHP 8.0 的常數不能放物件，`EMode::PROD` 在 8.0 不存在（刻意不定義成字串，否則 `===` 永遠不成立，正式環境會被當成測試環境）。8.1 以上外部程式的 `EMode::PROD`、`->value`、`from()`、`tryFrom()` 照舊可用。
+- PUC 不會把 `Requires PHP` 交給 WordPress（`requires_php` 是 null），PHP 7.x 網站仍看得到更新；後台手動更新會被 WordPress 檢查 zip 標頭擋下，背景自動更新的路徑不檢查。
+
 ### HPOS 相容性
 
 WooCommerce 7.1 起引入高效能訂單儲存（HPOS），訂單資料改存於專屬資料表而非 `wp_postmeta`。本外掛已完整宣告並實作 HPOS 相容。

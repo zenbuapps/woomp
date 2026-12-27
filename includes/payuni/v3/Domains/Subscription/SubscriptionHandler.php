@@ -151,7 +151,7 @@ final class SubscriptionHandler {
 			// 續扣需要可幕後扣款的 CreditHash，只有「約定信用卡」類型才會由 PayUni 壓碼。
 			// UseTokenType=2（記憶卡號）僅供下次結帳帶出卡號，授權雖成功但不回 CreditHash。
 			// 此值必須與 token_get 及前端 getTradeResult 送出的 useTokenType 完全一致。
-			'UseTokenType' => EUseTokenType::FORCE_BIND->value,
+			'UseTokenType' => EUseTokenType::FORCE_BIND()->value,
 			'CreditToken'  => CreditTokenUtils::sanitize( $buyer_email, (int) $target->get_customer_id() ),
 		];
 

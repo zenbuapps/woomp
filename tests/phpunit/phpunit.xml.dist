@@ -26,6 +26,7 @@
 			<file>integration/GatewayRegistrationTest.php</file>
 			<file>integration/HposDeclarationTest.php</file>
 			<file>integration/SettingsPersistenceTest.php</file>
+			<file>integration/Php80CompatibilityTest.php</file>
 		</testsuite>
 		<!-- HPOS 相容性（5 個類別） -->
 		<testsuite name="hpos">

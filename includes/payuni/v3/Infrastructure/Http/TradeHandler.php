@@ -673,7 +673,7 @@ final class TradeHandler
 		// 保留卡號組合作為可測試的替身。
 		$token_key = $card_hash;
 		if (! $token_key) {
-			if (SettingDTO::instance()->mode === EMode::PROD) {
+			if (SettingDTO::instance()->mode === EMode::PROD()) {
 				\do_action('woomp_payuni_log', 'error', '綁卡未取得 CreditHash，拒絕儲存信用卡 Token', [
 					'customer_id' => $customer_id,
 					'gateway_id'  => $gateway_id,
