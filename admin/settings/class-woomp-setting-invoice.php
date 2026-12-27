@@ -455,9 +455,9 @@ class Woomp_Setting_Invoice extends WC_Settings_Page {
 							'name'     => __( 'Allowed Order Status', 'paynow-einvoice' ),
 							'type'     => 'select',
 							'class'    => 'wc-enhanced-select',
-							'desc'     => __( 'When order status changes to the status, the e-invoice will be issued automatically.' ),
+							'desc'     => self::get_paynow_issue_at_desc(),
 							'id'       => 'wc_settings_tab_issue_at',
-							'desc_tip' => true,
+							'desc_tip' => __( 'When order status changes to the status, the e-invoice will be issued automatically.' ),
 							'options'  => self::ww_get_order_status(),
 						],
 						'tax_type'                => [
@@ -544,8 +544,34 @@ class Woomp_Setting_Invoice extends WC_Settings_Page {
 		}
 	}
 
+	/**
+	 * PayNow 自動開立時機的說明，選「等待付款」時多顯示一行提醒
+	 *
+	 * 切換選項時由 paynow-einvoice-admin.js 顯示或隱藏。
+	 *
+	 * @return string
+	 */
+	private static function get_paynow_issue_at_desc(): string {
+		$show = 'pending' === get_option( 'wc_settings_tab_issue_at' ) && 'manual' !== get_option( 'wc_settings_tab_issue_mode' );
+		return sprintf(
+			'%1$s<span id="woomp-paynow-issue-at-pending" class="%2$s" style="color:#b32d2e"><br><strong>%3$s</strong></span>',
+			esc_html__( '沒有選擇時不會自動開立發票。', 'woomp' ),
+			$show ? '' : 'hidden', // hidden 是 WordPress 後台內建的樣式
+			esc_html__( '注意：選「等待付款」時，客人付款前就會開發票。', 'woomp' )
+		);
+	}
+
+	/**
+	 * PayNow 自動開立發票的時機
+	 *
+	 * 第一項必須是空值：下拉選單沒有存過設定時會停在第一項，店家只是按儲存，不可變成自動開立。
+	 *
+	 * @return array<string,string>
+	 */
 	private static function ww_get_order_status() {
-		$order_statuses = [];
+		$order_statuses = [
+			'' => __( '請選擇', 'woomp' ),
+		];
 
 		foreach ( wc_get_order_statuses() as $slug => $name ) {
 			if ( $slug == 'wc-cancelled' || $slug == 'wc-refunded' || $slug == 'wc-failed' ) {

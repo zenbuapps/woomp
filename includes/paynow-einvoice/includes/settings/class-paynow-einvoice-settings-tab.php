@@ -32,8 +32,17 @@ class WC_Settings_Tab_PayNow_EInvoice extends WC_Settings_Page {
 		return apply_filters( 'woocommerce_get_sections_' . $this->id, $sections );
 	}
 
+	/**
+	 * PayNow 自動開立發票的時機
+	 *
+	 * 第一項必須是空值：下拉選單沒有存過設定時會停在第一項，店家只是按儲存，不可變成自動開立。
+	 *
+	 * @return array<string,string>
+	 */
 	private static function ww_get_order_status() {
-		$order_statuses = [];
+		$order_statuses = [
+			'' => __( '請選擇', 'woomp' ),
+		];
 
 		foreach ( wc_get_order_statuses() as $slug => $name ) {
 			if ( $slug == 'wc-cancelled' || $slug == 'wc-refunded' || $slug == 'wc-failed' ) {
