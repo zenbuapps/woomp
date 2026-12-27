@@ -126,7 +126,7 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 - 每張訂單有取號鎖（options `woomp_ecpay_shipping_lock_{訂單ID}`，120 秒），同時送出只有一個會建單。
 - 失敗一律寫訂單備註。多件（`no_count`）中途結果不明就停止送出其餘幾件。
 
-**批次**（`RY_ECPay_Shipping_Bulk`）：每次批次是一份工作，存在操作者自己的 user meta `woomp_ecpay_bulk_{id}`，每張處理完就存。送出批次的請求只處理 10 秒，其餘由訂單列表頁的 AJAX 接著做，所以不會因閘道逾時而沒有結果。已有單號的跳過；連續 3 張結果不明先暫停；超過 10 分鐘沒進度要按「繼續」。全部成功的結果顯示一次就刪，其他留到關閉或滿一天。中華郵政批次列印仍走 `get_code()`。測試見 `EcpayBulkShippingResultTest`。
+**批次**（`RY_ECPay_Shipping_Bulk`）：每次批次是一份工作，存在操作者自己的 user meta `woomp_ecpay_bulk_{id}`，每張處理完就存。送出批次的請求只處理 5 秒，其餘由訂單列表頁的 AJAX 接著做，所以不會因閘道逾時而沒有結果。已有單號的跳過；連續 3 張結果不明先暫停；超過 10 分鐘沒進度要按「繼續」。全部成功的結果顯示一次就刪，其他留到關閉或滿一天。中華郵政批次列印仍走 `get_code()`。測試見 `EcpayBulkShippingResultTest`。
 
 ### 綠界超商取貨到期提醒由店家填天數（issue #201）
 

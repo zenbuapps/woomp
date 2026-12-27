@@ -61,7 +61,8 @@ final class RY_ECPay_Shipping_admin {
 	 * @return void
 	 */
 	public static function admin_menu() {
-		add_submenu_page( null, 'RY ECPay shipping print', null, 'edit_shop_orders', 'ry_print_ecpay_shipping', [ __CLASS__, 'print_shipping' ] );
+		// 不可傳 null：PHP 8.1 起會輸出 Deprecated，開啟錯誤顯示的網站批次操作後會無法轉址，重新整理就再送出一次。
+		add_submenu_page( '', 'RY ECPay shipping print', '', 'edit_shop_orders', 'ry_print_ecpay_shipping', [ __CLASS__, 'print_shipping' ] );
 	}
 
 	/**

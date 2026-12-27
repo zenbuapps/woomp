@@ -22,7 +22,7 @@ final class RY_ECPay_Shipping_Bulk {
 	private const AJAX_ACTION = 'woomp_ecpay_bulk_shipping';
 
 	/** 一個請求最多花幾秒開始處理下一張 */
-	private const TIME_BUDGET = 10;
+	private const TIME_BUDGET = 5;
 
 	/** 連續幾張結果不明就先暫停，避免綠界當機時把剩下的訂單都變成結果不明 */
 	private const MAX_UNKNOWN_STREAK = 3;
@@ -45,7 +45,8 @@ final class RY_ECPay_Shipping_Bulk {
 	 * @return void
 	 */
 	public static function init() {
-		add_action( 'admin_notices', [ __CLASS__, 'show_notices' ] );
+		// 排在其他外掛的通知前面，店家才看得到。
+		add_action( 'admin_notices', [ __CLASS__, 'show_notices' ], 1 );
 		add_action( 'wp_ajax_' . self::AJAX_ACTION, [ __CLASS__, 'handle_ajax' ] );
 	}
 
@@ -73,6 +74,14 @@ final class RY_ECPay_Shipping_Bulk {
 
 		if ( ! current_user_can( 'edit_shop_orders' ) ) {
 			return;
+		}
+
+		// 上一批已經做完的結果由新的一批取代；還沒做完的保留。
+		foreach ( self::get_job_ids() as $old_job_id ) {
+			$old_job = self::get_job( $old_job_id );
+			if ( ! $old_job || ( ! $old_job['current'] && ! $old_job['queue'] ) ) {
+				self::delete_job( $old_job_id );
+			}
 		}
 
 		$job_id = strtolower( wp_generate_password( 12, false ) );
@@ -475,8 +484,7 @@ final class RY_ECPay_Shipping_Bulk {
 			$html .= esc_html( '：' . implode( '、', $parts ) . '。' );
 		}
 
-		$has_problem = (bool) array_intersect( array_keys( $groups ), self::PROBLEM_STATUSES );
-		if ( ! $has_problem ) {
+		if ( ! array_intersect( array_keys( $groups ), self::PROBLEM_STATUSES ) ) {
 			$html .= self::render_skipped( $groups, 'span' );
 		}
 

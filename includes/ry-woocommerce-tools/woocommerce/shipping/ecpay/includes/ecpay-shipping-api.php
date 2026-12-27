@@ -447,7 +447,7 @@ class RY_ECPay_Shipping_Api extends RY_ECPay {
 				$sent = self::send_create_request($post_url, $args);
 
 				if ('no_answer' === $sent['status']) {
-					$sent = self::confirm_by_query($order, $args['MerchantTradeNo'], $sent['message']);
+					$sent = self::confirm_by_query($order, $args['MerchantTradeNo'], $sent['message'], $sent['detail']);
 				} elseif ('failed' === $sent['status']) {
 					$order->add_order_note(
 						sprintf(
@@ -526,12 +526,13 @@ class RY_ECPay_Shipping_Api extends RY_ECPay {
 	 *
 	 * @param string $post_url 綠界建單網址
 	 * @param array  $args     請求參數
-	 * @return array{status:string,message:string,result:array} status 為 success、failed、no_answer（沒有明確結果）
+	 * @return array{status:string,message:string,detail:string,result:array} status 為 success、failed、no_answer（沒有明確結果）；detail 是只寫進備註的技術訊息
 	 */
 	private static function send_create_request( string $post_url, array $args ): array {
 		$answer = [
 			'status'  => 'no_answer',
 			'message' => '',
+			'detail'  => '',
 			'result'  => [],
 		];
 
@@ -539,11 +540,8 @@ class RY_ECPay_Shipping_Api extends RY_ECPay {
 		if (is_wp_error($response)) {
 			$error = implode("\n", $response->get_error_messages());
 			RY_ECPay_Shipping::log('Shipping failed. POST error: ' . $error, 'error');
-			$answer['message'] = sprintf(
-				/* translators: %s: 連線錯誤訊息 */
-				__('連線綠界逾時或中斷（%s）', 'ry-woocommerce-tools'),
-				$error
-			);
+			$answer['message'] = __('連線綠界逾時或中斷', 'ry-woocommerce-tools');
+			$answer['detail']  = $error;
 			return $answer;
 		}
 
@@ -598,10 +596,16 @@ class RY_ECPay_Shipping_Api extends RY_ECPay {
 	 * @param WC_Order $order    訂單
 	 * @param string   $trade_no MerchantTradeNo
 	 * @param string   $reason   沒有明確結果的原因
+	 * @param string   $detail   技術訊息，只寫進訂單備註
 	 * @return array{status:string,message:string}
 	 */
-	private static function confirm_by_query( $order, string $trade_no, string $reason ): array {
-		$query = self::query_shipping($trade_no);
+	private static function confirm_by_query( $order, string $trade_no, string $reason, string $detail ): array {
+		$query  = self::query_shipping($trade_no);
+		$detail = '' === $detail ? '' : sprintf(
+			/* translators: %s: 技術訊息 */
+			__('（技術訊息：%s）', 'ry-woocommerce-tools'),
+			$detail
+		);
 
 		if ('found' === $query['status'] && self::recover_shipping($order, $trade_no, $query['result'])) {
 			return [
@@ -621,7 +625,7 @@ class RY_ECPay_Shipping_Api extends RY_ECPay {
 				sprintf(
 					/* translators: %s Error message */
 					__('Get shipping code error: %s', 'ry-woocommerce-tools'),
-					$message
+					$message . $detail
 				)
 			);
 			return [
@@ -632,7 +636,7 @@ class RY_ECPay_Shipping_Api extends RY_ECPay {
 
 		self::update_attempt($order, $trade_no, [ 'status' => 'unknown' ]);
 		$message = self::get_unknown_message($trade_no, $reason);
-		$order->add_order_note($message);
+		$order->add_order_note(__('綠界取號結果不明：', 'ry-woocommerce-tools') . $message . $detail);
 		return [
 			'status'  => 'unknown',
 			'message' => $message,
@@ -649,7 +653,7 @@ class RY_ECPay_Shipping_Api extends RY_ECPay {
 	private static function get_unknown_message( string $trade_no, string $reason ): string {
 		return sprintf(
 			/* translators: 1: 原因 2: 廠商交易編號 3: 訂單動作名稱 */
-			__('%1$s，也查不到有沒有建單。結果不明，請先到綠界後台確認（廠商交易編號 %2$s）。確認沒有建單後，到這張訂單的「訂單動作」選「%3$s」', 'ry-woocommerce-tools'),
+			__('%1$s，也查不出有沒有建單。請先到綠界後台確認（廠商交易編號 %2$s）；確認沒有建單，再到這張訂單的「訂單動作」選「%3$s」。', 'ry-woocommerce-tools'),
 			$reason,
 			$trade_no,
 			self::get_confirm_retry_label()
@@ -719,7 +723,7 @@ class RY_ECPay_Shipping_Api extends RY_ECPay {
 			++$checked['unknown'];
 			$message               = self::get_unknown_message($trade_no, __('上次取號沒有得到綠界的明確結果', 'ry-woocommerce-tools'));
 			$checked['messages'][] = $message;
-			$order->add_order_note($message);
+			$order->add_order_note(__('綠界取號結果不明：', 'ry-woocommerce-tools') . $message);
 		}
 
 		return $checked;

@@ -687,6 +687,29 @@ class EcpayBulkShippingResultTest extends WP_UnitTestCase {
 		$this->assertNotSame( '', $this->notice(), '別人不能關掉' );
 	}
 
+	public function test_新的批次取代上一批已完成的結果但保留未完成的() {
+		$this->bulk( [ $this->create_order( 'flat_rate' ) ] );
+		$this->bulk( [ $this->create_order( 'flat_rate' ) ] );
+		$this->assertSame( 1, substr_count( $this->notice(), 'data-job=' ) );
+
+		$this->edit_job(
+			function ( $job ) {
+				$job['queue'] = [ 99999999 ];
+				return $job;
+			}
+		);
+		$this->bulk( [ $this->create_order( 'flat_rate' ) ] );
+		$this->assertSame( 2, substr_count( $this->notice(), 'data-job=' ) );
+	}
+
+	public function test_隱藏選單不會在轉址前輸出錯誤() {
+		// PHP 8.1 起 add_submenu_page( null ) 會輸出 Deprecated，讓批次操作後的轉址失效。
+		RY_ECPay_Shipping_admin::admin_menu();
+		global $submenu;
+		$this->assertSame( 'ry_print_ecpay_shipping', $submenu[''][0][2] ?? '' );
+		$this->assertSame( 'admin_page_ry_print_ecpay_shipping', get_plugin_page_hookname( 'ry_print_ecpay_shipping', '' ) );
+	}
+
 	public function test_只在訂單列表顯示() {
 		$this->bulk( [ $this->create_order( 'flat_rate' ) ] );
 		set_current_screen( 'dashboard' );
