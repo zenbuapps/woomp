@@ -19,6 +19,47 @@ if ( ! class_exists( 'WooMP_Order_Public' ) ) {
 		}
 
 		/**
+		 * 取得訂單的綠界物流單號（訂單頁與出貨信共用）
+		 *
+		 * @param WC_Order $order 訂單
+		 * @return string[] 尚無可供查詢的單號時為空陣列
+		 */
+		public static function get_ecpay_shipping_numbers( $order ): array {
+			$ecpay_no = [];
+			// 使用 $single = false 取得所有同名 meta（HPOS 相容）
+			foreach ( (array) $order->get_meta( '_ecpay_shipping_info', false ) as $meta ) {
+				$data = $meta->value ?? $meta;
+				if ( ! is_array( $data ) ) {
+					continue;
+				}
+				foreach ( $data as $i ) {
+					if ( ! is_array( $i ) ) {
+						continue;
+					}
+					if ( ! empty( $i['PaymentNo'] ) ) {
+						// 超商取貨：寄貨編號 + 驗證碼（B2C 無驗證碼，trim 去掉尾隨空白）。
+						$ecpay_no[] = trim( $i['PaymentNo'] . ' ' . ( $i['ValidationNo'] ?? '' ) );
+					} elseif ( ! empty( $i['BookingNote'] ) ) {
+						// 宅配（黑貓／郵局）：托運單號存在 BookingNote。
+						$ecpay_no[] = $i['BookingNote'];
+					}
+					// 兩者皆無：尚無可供查詢的單號，整筆略過，避免只印出標題與空白欄位。
+				}
+			}
+			return $ecpay_no;
+		}
+
+		/**
+		 * 取得店家手動填寫的物流單號（訂單頁與出貨信共用）
+		 *
+		 * @param WC_Order $order 訂單
+		 * @return mixed 沒有填寫時為空字串
+		 */
+		public static function get_manual_shipping_number( $order ) {
+			return $order->get_meta( 'wmp_shipping_no', true );
+		}
+
+		/**
 		 * 前台訂單查詢顯示物流單號
 		 */
 		public function display_order_shipping_number( $order_id ) {
@@ -27,61 +68,37 @@ if ( ! class_exists( 'WooMP_Order_Public' ) ) {
 				return;
 			}
 
-			// 綠界物流單號（HPOS 相容：使用 $order->get_meta()）
-			$ecpay_shipping_info = $order->get_meta( '_ecpay_shipping_info', false );
-			if ( $ecpay_shipping_info ) {
-				$ecpay_no = [];
-				foreach ( $ecpay_shipping_info as $meta ) {
-					$data = $meta->value ?? $meta;
-					if ( is_array( $data ) ) {
-						foreach ( $data as $i ) {
-							if ( ! is_array( $i ) ) {
-								continue;
-							}
-							if ( ! empty( $i['PaymentNo'] ) ) {
-								// 超商取貨：寄貨編號 + 驗證碼（B2C 無驗證碼，trim 去掉尾隨空白）。
-								$shipping_no = trim( $i['PaymentNo'] . ' ' . ( $i['ValidationNo'] ?? '' ) );
-							} elseif ( ! empty( $i['BookingNote'] ) ) {
-								// 宅配（黑貓／郵局）：托運單號存在 BookingNote。
-								$shipping_no = $i['BookingNote'];
-							} else {
-								// 尚無可供查詢的單號，整筆略過，避免只印出標題與空白欄位。
-								continue;
-							}
-							$ecpay_no[] = $shipping_no;
-						}
-					}
-				}
-				if ( count( $ecpay_no ) > 0 ) { ?>
+			$ecpay_no = self::get_ecpay_shipping_numbers( $order );
+			if ( $ecpay_no ) {
+				?>
 				<h2 class="woocommerce-order-details__title">
-					<?php echo __( 'Ecpay Shipping details', 'woomp' ); ?>
+				<?php echo __( 'Ecpay Shipping details', 'woomp' ); ?>
 				</h2>
 
 				<table class="woocommerce-table woocommerce-table--shipping-details shop_table shipping_details">
 					<thead>
 						<tr>
 							<th class="woocommerce-table__shipping-no shipping-no">
-					<?php echo __( 'Shipping payment no', 'woomp' ); ?>
+				<?php echo __( 'Shipping payment no', 'woomp' ); ?>
 							</th>
 						</tr>
 					</thead>
 					<tbody>
-					<?php foreach ( $ecpay_no as $value ) : ?>
+				<?php foreach ( $ecpay_no as $value ) : ?>
 						<tr>
 
 							<td class="woocommerce-table__shipping-no shipping-no">
-						<?php echo esc_html( $value ); ?>
+					<?php echo esc_html( $value ); ?>
 							</td>
 						</tr>
 						<?php endforeach; ?>
 					</tbody>
 				</table>
-					<?php
-				}
+				<?php
 			}
 
 			// 自行輸入物流單號（HPOS 相容：使用 $order->get_meta()）
-			$wmp_shipping_no = $order->get_meta( 'wmp_shipping_no', true );
+			$wmp_shipping_no = self::get_manual_shipping_number( $order );
 			if ( $wmp_shipping_no ) {
 				?>
 				<h2 class="woocommerce-order-details__title">
