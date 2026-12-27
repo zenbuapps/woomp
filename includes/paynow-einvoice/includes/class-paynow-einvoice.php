@@ -262,7 +262,7 @@ class Paynow_Einvoice {
 
 		foreach ( $post_ids as $post_id ) {
 			$order = wc_get_order( $post_id );
-			if ( ! $order ) {
+			if ( ! $order || ! Woomp_Invoice_Permission::can_edit_order( $order->get_id() ) ) {
 				continue;
 			}
 
@@ -296,7 +296,7 @@ class Paynow_Einvoice {
 				return $redirect_to;
 			} else {
 
-				$last_order = wc_get_order( end( $post_ids ) );
+				$last_order = wc_get_order( end( $issued_orders ) );
 				$last_order->add_order_note( __( 'E-Invoice issued failed:' ) . $result[0] );
 				$redirect_to = add_query_arg( 'issue_invoice_error', $result[0], $redirect_to );
 				return $redirect_to;

@@ -191,6 +191,10 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 
 設定「只傳開立發票必要欄位」（`wc_settings_tab_paynow_einvoice_minimal_buyer_data`，預設關閉，issue #159）開啟時，`buyer_phone`、`buyer_add` 在 filter 之後一律清空，優先於上面兩個 filter；判斷用 `Paynow_Einvoice::is_minimal_buyer_data()`。**站主實際看到的設定頁是 `Woomp_Setting_Invoice` 的「立吉富」區段**，`WC_Settings_Tab_PayNow_EInvoice`（`woocommerce_get_settings_pages` 那行被註解掉）沒有被載入，只改它站主看不到；兩邊選項 ID 相同，新增設定兩邊都要加。
 
+### 電子發票後台操作要檢查訂單權限
+
+`Woomp_Invoice_Permission`（`includes/class-woomp-invoice-permission.php`）在八個發票 AJAX（綠界、ezPay、PayNow）的 callback 之前（priority 1）檢查權限；新增發票 AJAX 要加進 `AJAX_ACTIONS`，批次與其他後台入口呼叫 `can_edit_order()`。只有 nonce 不夠：發票 nonce 在每個後台頁面都有，投稿者、作者也拿得到。**HPOS 不可只檢查 `edit_shop_order`**：佔位文章 `shop_order_placehold` 套用一般文章權限，會放行「編輯」角色、擋掉只有訂單權限的自訂角色，所以改查 `edit_shop_orders` + `edit_others_shop_orders`。自動開立、排程、金流回呼不經過這裡。測試見 `InvoicePermissionTest`。
+
 ### 結帳驗證不可依賴動態 `required`
 
 `WC_Checkout::get_checkout_fields()` 會快取欄位，只要有其他外掛在 `woocommerce_checkout_init`（早於 `woocommerce_checkout_process`）讀過欄位，之後在 filter 裡依 `did_action('woocommerce_checkout_process')` 動態改 `required` 就不會生效；另外，沒勾「運送到不同地址」時，WC 會略過整組 shipping 欄位的驗證（issue #136）。因此：

@@ -272,6 +272,11 @@ if ( ! defined( 'PAYNOW_SHIPPING_PLUGIN_URL' ) && 'yes' === get_option( 'wc_woom
 }
 
 /**
+ * 引入電子發票權限檢查
+ */
+require_once WOOMP_PLUGIN_DIR . 'includes/class-woomp-invoice-permission.php';
+
+/**
  * 引入 paynow-invoice
  */
 if ( ! defined( 'PAYNOW_EINVOICE_PLUGIN_URL' ) && 'yes' === get_option( 'wc_settings_tab_active_paynow_einvoice' ) ) {
