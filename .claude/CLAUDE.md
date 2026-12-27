@@ -144,6 +144,10 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 
 測試見 `EcpayPickupReminderTest`。
 
+### 出貨信附上物流單號（issue #205）
+
+「已出貨」（`WMP_Shipped`）與「配送中」（`RY_ECPay_Shipping_Email_Customer_CVS_Transporting`）共用 trait `Woomp_Email_Shipping_No`，各自的郵件設定有 `show_shipping_no` 開關，**預設關閉**；關閉或沒有單號時信件內容與以前逐字相同。單號由 `WooMP_Order_Public::get_ecpay_shipping_numbers()`／`get_manual_shipping_number()` 提供，和「我的帳號」訂單頁同一份來源，改一邊兩邊都會變。範本收到 `$shipping_numbers`（字串陣列，可能沒傳，要用 `empty()` 判斷）。佈景主題覆寫過 `customer-cvs-transporting.php` 時不會出現單號也不會出錯，設定頁會顯示提示。測試見 `ShippedEmailTrackingNoTest`。
+
 ### 綠界電子發票明細必須加總等於 SalesAmount
 
 綠界在明細加總和 `SalesAmount` 對不上時會回 `RtnCode 1200031`。`EcpayInvoiceHandler::build_invoice_items()` 的商品、運費、費用都列**含稅**金額，折扣行**不自己重算稅額**，一律用「訂單總額 − 已列出的明細」的差額（issue #137：以前用 `get_total_tax()` 算，那是折扣後的稅，而且含運費稅，只在 WC 沒開稅金時才剛好對）。多數台灣商店沒開 WC 稅金，所以稅相關的 bug 平常看不到，測試要開稅金才測得出來（`EcpayInvoiceItemsTest`）。

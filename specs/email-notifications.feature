@@ -166,3 +166,29 @@ Feature: 郵件通知
       And woomp_cod_gateway 設定的 instructions 為「收到貨時以現金付款。」
       When 顧客被導向感謝頁面
       Then 顯示「收到貨時以現金付款。」說明文字
+
+  Rule: 出貨信附上物流單號（issue #205）
+
+    Scenario: 預設不附單號
+      Given 「商品已出貨」或「商品配送中」信件沒有開啟「在信中附上物流單號」
+      When 訂單改成對應狀態
+      Then 信件內容與以前相同
+
+    Scenario: 開啟後附上單號
+      Given 信件已開啟「在信中附上物流單號」
+      And 訂單有綠界物流單號或手動填寫的物流單號
+      When 訂單改成對應狀態
+      Then HTML 與純文字信件都顯示「物流單號：」與所有單號，不含查詢連結
+
+    Scenario: 寄信當下沒有單號
+      Given 信件已開啟「在信中附上物流單號」
+      And 訂單沒有任何物流單號
+      When 訂單改成對應狀態
+      Then 整行不顯示
+      And 之後補填單號不會再寄信
+
+    Scenario: 佈景主題覆寫過範本
+      Given 佈景主題有自己的 customer-cvs-transporting.php
+      When 寄出信件
+      Then 信件照佈景主題的範本寄出，不含單號也不出錯
+      And 該信件的設定頁提示範本已被覆寫

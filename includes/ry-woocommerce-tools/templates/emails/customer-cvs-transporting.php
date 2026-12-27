@@ -8,7 +8,7 @@
  * happen. When this occurs the version of the template file will be bumped and
  * the readme will list any important changes.
  *
- * @version 1.2.9
+ * @version 1.3.0
  */
 defined( 'ABSPATH' ) || exit;
 
@@ -22,6 +22,11 @@ do_action( 'woocommerce_email_header', $email_heading, $email ); ?>
 </p>
 
 <?php
+
+// 物流單號：這封信的設定開啟且訂單有單號時才有值（issue #205）。
+if ( ! empty( $shipping_numbers ) ) {
+	echo '<p>' . esc_html( __( '物流單號：', 'ry-woocommerce-tools' ) . implode( '、', $shipping_numbers ) ) . '</p>';
+}
 
 /**
  * @hooked WC_Emails::order_meta() Shows order meta data.

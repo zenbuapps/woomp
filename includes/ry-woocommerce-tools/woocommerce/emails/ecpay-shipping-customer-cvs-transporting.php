@@ -1,10 +1,14 @@
 <?php
 
+require_once __DIR__ . '/trait-woomp-email-shipping-no.php';
+
 /**
  * 類 RY_ECPay_Shipping_Email_Customer_CVS_Transporting
  * 用於處理 ECPay 物流的客戶通知電郵
  */
 final class RY_ECPay_Shipping_Email_Customer_CVS_Transporting extends WC_Email { // phpcs:ignore
+
+	use Woomp_Email_Shipping_No;
 
 	/**
 	 * 構造函數，初始化電郵屬性
@@ -81,6 +85,7 @@ final class RY_ECPay_Shipping_Email_Customer_CVS_Transporting extends WC_Email {
 			'sent_to_admin'      => false,
 			'plain_text'         => false,
 			'email'              => $this,
+			'shipping_numbers'   => $this->get_shipping_numbers(),
 		];
 		return wc_get_template_html( $this->template_html, $args, '', RY_WT_PLUGIN_DIR . 'templates/' );
 	}
@@ -98,6 +103,7 @@ final class RY_ECPay_Shipping_Email_Customer_CVS_Transporting extends WC_Email {
 			'sent_to_admin'      => false,
 			'plain_text'         => true,
 			'email'              => $this,
+			'shipping_numbers'   => $this->get_shipping_numbers(),
 		];
 		return wc_get_template_html( $this->template_plain, $args, '', RY_WT_PLUGIN_DIR . 'templates/' );
 	}
