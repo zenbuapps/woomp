@@ -50,8 +50,11 @@ if ( ! class_exists( 'WooMP_Checkout_V2' ) ) {
 
 		/**
 		 * 收件地址欄位（「先選運送方式」時放在第 3 步，其餘帳單欄位放在「聯絡資訊」）
+		 *
+		 * 不含「寄送到離島區域」（billing_island）：選超商或門市自取時整個「收件地址」會隱藏，
+		 * 但離島門市與離島運費仍要靠它勾選，所以留在「聯絡資訊」最後（issue #214）。
 		 */
-		private const ADDRESS_KEYS = [ 'billing_postcode', 'billing_state', 'billing_city', 'billing_address_1', 'billing_address_2', 'billing_island' ];
+		private const ADDRESS_KEYS = [ 'billing_postcode', 'billing_state', 'billing_city', 'billing_address_1', 'billing_address_2' ];
 
 		/**
 		 * 註冊 hook（只在新版模式下註冊，其他模式完全不受影響）

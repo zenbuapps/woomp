@@ -14,6 +14,11 @@ defined( 'ABSPATH' ) || exit;
 
 $woomp_needs_shipping = WC()->cart->needs_shipping() && WC()->cart->show_shipping();
 list( $woomp_contact_fields, $woomp_address_fields ) = WooMP_Checkout_V2::split_billing_fields( $checkout->get_checkout_fields( 'billing' ) );
+// 這次不用選運送方式時，離島勾選框沒有作用，跟收件地址一起隱藏（issue #214）。
+if ( ! $woomp_needs_shipping && isset( $woomp_contact_fields['billing_island'] ) ) {
+	$woomp_address_fields['billing_island'] = $woomp_contact_fields['billing_island'];
+	unset( $woomp_contact_fields['billing_island'] );
+}
 ?>
 <div id="customer_details" class="woomp-co__details">
 	<?php do_action( 'woocommerce_checkout_before_customer_details' ); ?>
