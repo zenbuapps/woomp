@@ -44,6 +44,10 @@ class Ajax {
 
 		if ( $update_result ) {
 			$msg = $this->invoice_handler->generate_invoice( $order_id );
+			// 提示視窗只能顯示文字，整個 WP_Error 送出去只會顯示「errors」。
+			if ( \is_wp_error( $msg ) ) {
+				\wp_send_json_error( $msg->get_error_message() );
+			}
 			if ( $this->invoice_handler->is_issue_blocked() ) {
 				\wp_send_json_error( $msg );
 			}

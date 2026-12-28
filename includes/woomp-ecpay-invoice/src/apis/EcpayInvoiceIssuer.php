@@ -137,8 +137,11 @@ final class EcpayInvoiceIssuer extends \Woomp_Invoice_Issuer {
 			if ( Ecpay_Woo_Invoice_Send::$sent ) {
 				throw $e;
 			}
-			$this->data_error = new \WP_Error( 'error', $e->getMessage() );
-			return self::answer( 'failed', '', $e->getMessage() );
+			$message          = EcpayInvoiceErrors::to_list( __( '發票沒有開立，請修正後再開立一次：', 'woomp' ), EcpayInvoiceErrors::translate( $e->getMessage() ) );
+			$this->data_error = new \WP_Error( 'error', $message );
+			// 批次改狀態等自動開立沒有提示視窗，店家只能從備註看到原因.
+			$order->add_order_note( __( '<b>Invoice issue faild</b>', 'woomp' ) . '<br>' . EcpayInvoiceErrors::to_html( $message ) );
+			return self::answer( 'failed', '', $message );
 		}
 		self::log( '綠界回傳的資料: ', $return_info );
 
@@ -149,13 +152,19 @@ final class EcpayInvoiceIssuer extends \Woomp_Invoice_Issuer {
 			return self::answer( 'unknown', '', trim( "{$code} " . wp_strip_all_tags( $message ) ) );
 		}
 
+		$message  = EcpayInvoiceErrors::to_text( $message );
+		$problems = '1' === $code ? [] : EcpayInvoiceErrors::get_data_problems();
+		if ( $problems ) {
+			$message = EcpayInvoiceErrors::to_list( $message . "\n" . __( '這張訂單的資料有以下問題，請一併修正：', 'woomp' ), $problems );
+		}
+
 		// 於備註區寫入發票資訊.
 		$date = (string) ( $return_info['InvoiceDate'] ?? '' );
 		$note = __( '<b>Invoice issue faild</b>', 'woomp' );
 		if ( '' !== $date ) {
-			$note = __( '<b>Invoice issue result</b>', 'woomp' ) . __( '<br>Generate Time: ', 'woomp' ) . $date . __( '<br>Invoice Number: ', 'woomp' ) . $number;
+			$note = __( '<b>Invoice issue result</b>', 'woomp' ) . __( '<br>Generate Time: ', 'woomp' ) . esc_html( $date ) . __( '<br>Invoice Number: ', 'woomp' ) . esc_html( $number );
 		}
-		$order->add_order_note( $note . __( '<br>Invoice Message: ', 'woomp' ) . $message );
+		$order->add_order_note( $note . __( '<br>Invoice Message: ', 'woomp' ) . EcpayInvoiceErrors::to_html( $message ) );
 
 		return self::answer( '1' === $code ? 'issued' : 'failed', $number, $message );
 	}

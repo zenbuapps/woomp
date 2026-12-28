@@ -205,6 +205,8 @@ class EcpayInvoiceHandler {
 			// 呼叫SDK 作廢發票
 			$msg    = '';
 			$result = '';
+
+			Ecpay_Woo_Invoice_Send::$sent = false;
 			try {
 
 				$ecpayInvoice = new ECPay_Woo_EcpayInvoice();
@@ -224,8 +226,10 @@ class EcpayInvoiceHandler {
 				$result = $ecpayInvoice->Check_Out();
 			} catch ( \Exception $e ) {
 
-				// 例外錯誤處理。
-				$msg = $e->getMessage();
+				// 還沒送出就停止，是資料不合規定；送出後才出錯，是沒有收到結果。
+				$msg = Ecpay_Woo_Invoice_Send::$sent
+					? '沒有收到綠界的作廢結果，請稍後再作廢一次。' . $e->getMessage()
+					: EcpayInvoiceErrors::to_list( __( '發票沒有作廢：', 'woomp' ), EcpayInvoiceErrors::translate( $e->getMessage() ) );
 			}
 
 			if ( \is_string( $result ) ) {
@@ -237,8 +241,8 @@ class EcpayInvoiceHandler {
 
 			// 於備註區寫入發票資訊
 			$invoice_number  = $return_info['InvoiceNumber'] ?? $invoice_number;
-			$invoice_message = $return_info['RtnMsg'] ?? ( '沒有收到綠界的作廢結果，請稍後再作廢一次。' . str_replace( '<br>', '、', $msg ) );
-			$invoiceNote     = __( '<b>Ecpay invalid invoice result</b>', 'woomp' ) . __( '<br>Invoice Number: ', 'woomp' ) . esc_html( $invoice_number ) . __( '<br>Invoice Message: ', 'woomp' ) . esc_html( $invoice_message );
+			$invoice_message = $return_info['RtnMsg'] ?? ( $msg ?: '沒有收到綠界的作廢結果，請稍後再作廢一次。' );
+			$invoiceNote     = __( '<b>Ecpay invalid invoice result</b>', 'woomp' ) . __( '<br>Invoice Number: ', 'woomp' ) . esc_html( $invoice_number ) . __( '<br>Invoice Message: ', 'woomp' ) . EcpayInvoiceErrors::to_html( $invoice_message );
 			$order->add_order_note( $invoiceNote );
 
 			if ( isset( $return_info['RtnCode'] ) && in_array( $return_info['RtnCode'], [ '1', '5070453' ] ) ) {

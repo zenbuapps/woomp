@@ -156,6 +156,16 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 
 `EcpayInvoiceHandler::invalid_invoice()` 回傳訂單備註用的 HTML，綠界回傳的文字先 `esc_html()`。後台提示視窗是 `alert()`，只能顯示純文字，所以由 `Ajax::to_plain_text()` 轉換後才送出；不可改成把這段 HTML 直接插進頁面。測試見 `EcpayInvoiceVoidMessageTest`。
 
+### 綠界發票失敗原因：列出全部、視窗是純文字、備註要跳脫
+
+原因都由 `EcpayInvoiceErrors` 處理：`translate()` 把 SDK 的英文錯誤（多個用 `<br>` 串接）逐一轉成中文，沒有對應的保留原文；`to_text()` 給提示視窗，`to_html()` 給訂單備註。
+
+- **不可把 `WP_Error` 直接交給 `wp_send_json_success()`**：物件會變成 `{"errors":…}`，視窗只顯示「errors」。
+- 送出前就停止的錯誤（沒填商家編號、HashKey、HashIV）也要寫訂單備註：批次改狀態觸發自動開立時沒有視窗，備註是唯一看得到原因的地方。綠界沒有「批次開立發票」的批次操作。
+- SDK 的 `ECPay_INVOICE::check_extend_string()` 檢查統編、電話、載具等欄位後**不會擋下**（2022 年起就這樣），照舊送給綠界判斷；改成擋下會讓原本開得出來的訂單開不出來。檢查結果存在 `$last_errors`，綠界退回時（一次只說一個原因）才用來列出全部問題，而且只列 `REASONS` 有對應說明的。
+
+測試見 `EcpayInvoiceErrorMessageTest`。
+
 ### 綠界電子發票：續訂／排程中改背景開立（issue #190）
 
 訂閱續扣在 Action Scheduler 動作裡跑，訂單轉狀態時同步連綠界開票，加上同一個動作裡的其他工作，容易超過 AS 的 300 秒上限，扣款成功卻被標「失敗」。`WOOMPECPAYINVOICE\ShopOrder\Admin::issue_invoice()`（仍掛在 `woocommerce_order_status_{開立時機}`）遇到**續訂單**（`wcs_order_contains_renewal()`）、`wp_doing_cron()`、或正在執行 AS 動作時，改排 `woomp_ecpay_issue_invoice_async`（群組 `woomp`，參數 `[訂單ID]`），由 `issue_invoice_now()` 實際開票；前台結帳、後台手動改狀態照舊當下開票。
