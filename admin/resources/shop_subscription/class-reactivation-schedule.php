@@ -36,6 +36,7 @@ final class ReactivationSchedule {
 	public static function init(): void {
 		\add_action( 'woocommerce_subscription_pre_update_status', [ __CLASS__, 'remember_dates' ], 10, 3 );
 		\add_action( 'admin_notices', [ __CLASS__, 'render_edit_screen_notice' ] );
+		\add_action( 'admin_enqueue_scripts', [ __CLASS__, 'show_stored_past_dates' ], 100 );
 		\add_filter( 'wc_subscriptions_object_data', [ __CLASS__, 'exclude_from_copy' ], 100 );
 	}
 
@@ -89,6 +90,15 @@ final class ReactivationSchedule {
 		}
 
 		$subscription->delete_meta_data( self::SNAPSHOT_META );
+		$subscription->save();
+
+		// 存檔後重新讀取，確認日期真的存進去了；沒存成功的不可當成已補回
+		$stored = new \WC_Subscription( $subscription->get_id() );
+		if ( null !== $dates && 'invalid' !== $reason && self::read_dates( $stored ) != $dates ) { // phpcs:ignore Universal.Operators.StrictComparisons.LooseNotEqual -- 沒有日期時可能是 0 或空字串
+			$reason = 'invalid';
+			\wc_get_logger()->error( "訂閱 #{$subscription->get_id()} 改回啟用中，日期沒有存成功", [ 'source' => 'woomp-subscription' ] );
+		}
+
 		if ( '' === $reason ) {
 			$subscription->delete_meta_data( self::MISSING_META );
 		} else {
@@ -97,7 +107,8 @@ final class ReactivationSchedule {
 		$subscription->save();
 
 		$note = \__( '訂閱從已取消改回啟用中，日期調整：', 'woomp' );
-		foreach ( self::describe_dates( $subscription ) as $label => $after ) {
+		// 備註只寫重新讀出來的值
+		foreach ( self::describe_dates( new \WC_Subscription( $subscription->get_id() ) ) as $label => $after ) {
 			if ( $before[ $label ] !== $after ) {
 				$note .= "\n{$label}：{$before[ $label ]} → {$after}";
 			}
@@ -134,6 +145,33 @@ final class ReactivationSchedule {
 		}
 
 		\printf( '<div class="notice notice-warning"><p>%s</p></div>', \esc_html( self::get_missing_message( $reason ) ) );
+	}
+
+	/**
+	 * 訂閱編輯頁：過去的日期照實際儲存的值顯示
+	 *
+	 * WCS 把日期選擇器的 minDate 設成現在，jQuery UI 會把欄位裡過去的日期改寫成今天，
+	 * 但實際送出的隱藏欄位（{類型}_timestamp_utc）沒變，所以畫面和資料庫不一致。
+	 * 這裡在 WCS 之後用隱藏欄位把畫面改回來，只改顯示，不觸發 change、不影響送出的值。
+	 */
+	public static function show_stored_past_dates(): void {
+		if ( ! \wp_script_is( 'wcs-admin-meta-boxes-subscription', 'enqueued' ) ) {
+			return;
+		}
+		\wp_add_inline_script(
+			'wcs-admin-meta-boxes-subscription',
+			"jQuery( function ( $ ) {
+	$( '.woocommerce-subscriptions.date-picker' ).each( function () {
+		var time = parseInt( $( '#' + this.id + '_timestamp_utc' ).val(), 10 );
+		if ( time > 0 && time * 1000 < Date.now() ) {
+			var date = moment.unix( time );
+			$( this ).val( date.format( 'YYYY-MM-DD' ) );
+			$( '#' + this.id + '_hour' ).val( date.format( 'HH' ) );
+			$( '#' + this.id + '_minute' ).val( date.format( 'mm' ) );
+		}
+	} );
+} );"
+		);
 	}
 
 	/**
@@ -315,13 +353,15 @@ final class ReactivationSchedule {
 	private static function get_missing_message( string $reason ): string {
 		$reasons = [
 			'unknown'         => \__( '找不到取消前的到期日或試用期，無法確定付款日。請先確認結束日期（清空或改成未來的日期），再填下次付款日。', 'woomp' ),
-			'invalid'         => \__( '日期補回失敗。請自行確認結束日期與下次付款日。', 'woomp' ),
 			'gateway'         => \__( '付款日由金流服務控制，請到金流後台確認扣款是否仍有效。', 'woomp' ),
 			'expired'         => \__( '原本的到期日已過。要繼續續訂，請先把結束日期改成未來的日期或清空，再填下次付款日。', 'woomp' ),
 			'no_more_payment' => \__( '到期日之前已沒有下一期付款。要繼續續訂，請延後結束日期，再填下次付款日。', 'woomp' ),
 			'too_soon'        => \__( '算出的付款日在兩小時內，為避免立刻扣款沒有填入。請自行填下次付款日。', 'woomp' ),
 		];
-		return \__( '這筆訂閱已改回啟用中，但沒有下次付款日，不會自動續訂。', 'woomp' ) . ( $reasons[ $reason ] ?? $reasons['invalid'] );
+		if ( ! isset( $reasons[ $reason ] ) ) {
+			return \__( '這筆訂閱已改回啟用中，但日期沒有全部補回成功。請確認結束日期與下次付款日，沒有下次付款日就不會自動續訂。', 'woomp' );
+		}
+		return \__( '這筆訂閱已改回啟用中，但沒有下次付款日，不會自動續訂。', 'woomp' ) . $reasons[ $reason ];
 	}
 
 	/**

@@ -98,6 +98,31 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '改回啟用中', $this->notes( $sub ) );
 		$this->assertStringContainsString( $sub->get_date( 'next_payment', 'site' ), $this->notes( $sub ) );
 		$this->assertSame( '', $this->edit_screen_notice( $sub ) );
+		$this->assertNoteMatchesDatabase( $sub, 'next_payment', $next );
+	}
+
+	/**
+	 * 日期沒存進去：備註不可寫成已補回，並記下原因
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_日期沒存成功_不寫進備註( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$end = $this->utc( '+200 days' );
+		$sub = $this->cancel( $this->create_subscription( '-20 days', [ 'next_payment' => $this->utc( '+10 days' ), 'end' => $end ] ) );
+		$old = $sub->get_date( 'end', 'site' );
+		// 模擬結束日期寫不進去：物件裡是新日期，資料庫一直是舊日期
+		$stale = $sub->get_date( 'end' );
+		add_filter( 'query', static fn( $sql ) => preg_match( '/^\s*(UPDATE|INSERT)/i', $sql ) ? str_replace( $end, $stale, $sql ) : $sql );
+
+		$sub = $this->reactivate( $sub );
+
+		$this->assertSame( $stale, $this->raw_date( $sub, 'end' ), '前提：資料庫是舊日期' );
+		$this->assertStringNotContainsString( get_date_from_gmt( $end ), $this->notes( $sub ) );
+		$this->assertStringNotContainsString( "結束日期：{$old}", $this->notes( $sub ) );
+		$this->assertStringContainsString( '沒有全部補回成功', $this->notes( $sub ) );
 	}
 
 	/**
@@ -176,6 +201,7 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 		$this->assertSame( [], $this->scheduled( self::PAYMENT_HOOK, $sub ) );
 		$this->assertStringContainsString( '沒有下次付款日', $this->edit_screen_notice( $sub ) );
 		$this->assertStringContainsString( '到期日', $this->notes( $sub ) );
+		$this->assertNoteMatchesDatabase( $sub, 'end', $end );
 
 		// 管理員自己填好日期後就不再提醒
 		$sub->update_dates( [ 'end' => 0, 'next_payment' => $this->utc( '+5 days' ) ] );
@@ -451,6 +477,21 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * 過去的日期：編輯頁在 WCS 的日期選擇器之後，用實際儲存的值顯示
+	 */
+	public function test_編輯頁_載入顯示過去日期的腳本(): void {
+		$handle = 'wcs-admin-meta-boxes-subscription';
+		wp_register_script( $handle, 'https://example.com/a.js', [], '1', true );
+		ReactivationSchedule::show_stored_past_dates();
+		$this->assertFalse( wp_scripts()->get_data( $handle, 'after' ), '不是訂閱編輯頁就不加' );
+
+		wp_enqueue_script( $handle );
+		ReactivationSchedule::show_stored_past_dates();
+		$this->assertStringContainsString( '_timestamp_utc', implode( '', wp_scripts()->get_data( $handle, 'after' ) ) );
+		wp_deregister_script( $handle );
+	}
+
+	/**
 	 * 取消前紀錄不複製到續訂單
 	 */
 	public function test_紀錄不複製到續訂單(): void {
@@ -599,6 +640,40 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 		foreach ( $this->scheduled( self::PAYMENT_HOOK, $sub ) as $time ) {
 			$this->assertGreaterThan( time() + HOUR_IN_SECONDS, $time );
 		}
+	}
+
+	/**
+	 * 直接讀資料庫的日期，不經過任何物件或快取
+	 *
+	 * @param \WC_Subscription $sub  訂閱
+	 * @param string           $type 日期類型
+	 */
+	private function raw_date( \WC_Subscription $sub, string $type ): string {
+		global $wpdb;
+		[ $table, $column ] = $this->meta_table();
+		return (string) $wpdb->get_var( $wpdb->prepare( "SELECT meta_value FROM {$table} WHERE {$column} = %d AND meta_key = %s", $sub->get_id(), "_schedule_{$type}" ) ); // phpcs:ignore WordPress.DB
+	}
+
+	/**
+	 * 訂閱 meta 的資料表與 ID 欄位
+	 *
+	 * @return array{0: string, 1: string}
+	 */
+	private function meta_table(): array {
+		global $wpdb;
+		return $this->hpos ? [ "{$wpdb->prefix}wc_orders_meta", 'order_id' ] : [ $wpdb->postmeta, 'post_id' ];
+	}
+
+	/**
+	 * 資料庫的值正確，而且備註寫的就是資料庫的值
+	 *
+	 * @param \WC_Subscription $sub      訂閱
+	 * @param string           $type     日期類型
+	 * @param string           $expected UTC 日期
+	 */
+	private function assertNoteMatchesDatabase( \WC_Subscription $sub, string $type, string $expected ): void {
+		$this->assertSame( $expected, $this->raw_date( $sub, $type ) );
+		$this->assertStringContainsString( '→ ' . get_date_from_gmt( $expected ), $this->notes( $sub ) );
 	}
 
 	/**
