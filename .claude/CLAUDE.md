@@ -245,13 +245,13 @@ V1（`payuni-credit-subscription`）以前付款成功只把卡設成預設，�
 
 WCS 不允許「已取消 → 啟用中」，是好用版用 `woocommerce_can_subscription_be_updated_to_active` 放行的，所以日期也要自己還原（`ReactivationSchedule`，`admin/resources/shop_subscription/`）。WCS 取消時會刪掉下次付款日與試用結束日，並把結束日期改成取消當下。
 
-- **取消前先記日期**：`woocommerce_subscription_pre_update_status`，從 active／on-hold／pending 轉到 cancelled／pending-cancel 時存 `_woomp_dates_before_cancellation`（UTC）；`ended` 是 WCS 會寫入的結束日期，用來判斷取消後有沒有人改過。待取消 → 已取消只更新 `ended`。已取消 → 待取消（取消後款項才入帳）改記新的付款日，但到期日沿用舊紀錄：WCS 會先把結束日期清成 0，那不是無期限。恢復成功、或用 WCS 原本功能從待取消恢復後就刪，不複製到續訂單。寫入用「先刪再 `add_meta_data()`」，`update_meta_data()` 對已從資料庫刪掉的那筆會寫不進去。
+- **取消前先記日期**：`woocommerce_subscription_pre_update_status`，從 active／on-hold／pending 轉到 cancelled／pending-cancel 時存 `_woomp_dates_before_cancellation`（UTC）；`ended` 是 WCS 會寫入的結束日期，用來判斷取消後有沒有人改過。待取消 → 已取消只更新 `ended`。已取消 → 待取消（取消後款項才入帳）改記新的付款日，但到期日沿用舊紀錄：WCS 會先把結束日期清成 0，那不是無期限；試用結束日也沿用。**取消當下試用還沒結束的**，WCS 重算時沒算到試用、會提早扣款，正確的首次扣款日又無法確定（WCS 正常情況會依入帳時間把試用往後延），所以付款日不填，紀錄帶 `reason => paid_in_trial`。恢復成功、或用 WCS 原本功能從待取消恢復後就刪，不複製到續訂單。寫入用「先刪再 `add_meta_data()`」，`update_meta_data()` 對已從資料庫刪掉的那筆會寫不進去。
 - **已指定的日期優先於紀錄**（`get_dates()`）：恢復前（`update_dates()`、REST）或恢復事件中（`cancelled_to_active`，含用另一個物件改的）指定的日期照指定的，一律以重新從資料庫讀出的值判斷。日期沒變又沒有提醒時不寫備註。
 - **下次付款日**：原本的付款日在 2 小時以後就沿用；否則用 WCS 的 `calculate_date( 'next_payment' )`，從最後一次付款照週期往後推到 2 小時以後（試用後首期、同步扣款從原本的付款日推）。取消期間跨過的付款日不補扣。
 - **在 clone 上計算**，算出未來的日期才 `update_dates()`。過去的付款日不可寫進正式的訂閱，以免被排程後立刻扣款。WCS 的 `set_*_date()` 不轉型，要傳 `WC_DateTime`。
 - **沒有紀錄的（更新前就取消）一律不推算付款日**，由管理員填：提前續訂、店家手動延後、商品後來改期數都算不出來，推算會提早扣款。到期日只有 WCS 存的 `end_date_pre_cancellation` 可信時才補（經過待取消、不早於取消日期、不是取消後才入帳）；不可信就保留取消時的結束日期並在提醒寫明，不可清成無期限。
-- **算不出來就不填**：到期日已過、到期日前沒有下一期、2 小時內、沒有紀錄。原因存 `_woomp_reactivated_without_next_payment`，編輯頁提醒到管理員填好；下次付款日填成未來的日期時由 `forget_missing_reason()`（`woocommerce_subscription_date_updated`）刪掉，否則日後扣完最後一期會誤報。付款日由金流端控制的只提醒一次、不留標記。取消日期一定清掉，否則管理員改日期會被 WCS 擋下。
-- **已有重新訂購的訂閱**（`_woomp_reactivated_with_resubscribe`）：備註與編輯頁寫明兩筆都可能扣款，其中一筆停掉後就不再提醒。
+- **算不出來就不填**：到期日已過、到期日前沒有下一期、2 小時內、沒有紀錄。原因存 `_woomp_reactivated_without_next_payment`，編輯頁提醒到管理員填好；下次付款日填成未來的日期時由 `forget_missing_reason()`（`woocommerce_subscription_date_updated`）刪掉，否則日後扣完最後一期會誤報。付款日無法確定的（`UNSURE_REASONS`）在管理員填好前再取消、恢復，原因會跟著紀錄走，仍不推算。付款日由金流端控制的只提醒一次：管理員在列表恢復時當場提醒；其他情況（客人自己恢復、編輯頁送出）存 `_woomp_reactivated_notice_once`，編輯頁顯示一次就刪。取消日期一定清掉，否則管理員改日期會被 WCS 擋下。
+- **已有重新訂購的訂閱**（`_woomp_reactivated_with_resubscribe`）：備註與編輯頁寫明兩筆都可能扣款，其中一筆停掉後就不再提醒。兩個方向都查：由這筆重新訂購出去的，以及這筆是從哪一筆重新訂購來的；提醒出現在被恢復的那一筆。
 - **傳統訂單表開同步時**，WC 不會把刪除的 meta 同步到 HPOS，`save_records()` 會另外刪掉那邊的紀錄。
 - **備註只寫存檔後重新讀出的值**，和要寫入的不同就當成補回失敗。重讀前要先 `clear_cached_data()`：WCS 5.9.1 在 HPOS 下只寫日期時不清快取，會讀到舊值。
 - **狀態事件裡不可對傳進來的 `$subscription` 呼叫 `save()`**：WCS 5.9.1 的 `status_transition()` 等所有事件跑完才清掉轉換旗標，事件中存檔會讓整輪事件重跑（自己存就無限重跑，信件與其他外掛動作也重複）；7.2.1 一開始就清，所以只在舊版出事。日期用 `update_dates()`／`delete_date()`（只寫日期），meta 用另外 `new \WC_Subscription( $id )` 讀出的物件存，再 `$subscription->read_meta_data( true )` 同步。

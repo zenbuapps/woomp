@@ -282,20 +282,57 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * 付款日由金流端控制：不自己補，提醒管理員
+	 * 付款日由金流端控制：不自己補。客人自己恢復時，編輯頁提醒一次就好
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
 	 */
-	public function test_金流端自行排程_不補付款日_只提醒一次(): void {
-		$this->use_hpos( true );
-		$sub = $this->create_subscription( '-20 days', [ 'next_payment' => $this->utc( '+10 days' ) ], false );
-		add_filter( 'woocommerce_subscription_is_manual', '__return_false' );
-		add_filter( 'woocommerce_subscription_payment_gateway_supports', '__return_true' );
+	public function test_金流端自行排程_不補付款日_編輯頁提醒一次( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$sub = $this->create_gateway_scheduled_subscription();
+		wp_set_current_user( $sub->get_customer_id() );
 
 		$sub = $this->reactivate( $this->cancel( $sub ) );
 
-		$this->assertSame( 0, $sub->get_date( 'next_payment' ) );
-		$this->assertSame( 0, $sub->get_date( 'end' ) );
+		$this->assertDates( $sub, 0, 0 );
 		$this->assertStringContainsString( '金流後台確認', $this->notes( $sub ) );
-		$this->assertSame( '', $this->edit_screen_notice( $sub ), '本來就不會有付款日，編輯頁不可一直提醒' );
+		$this->assertStringContainsString( '金流後台確認', $this->edit_screen_notice( $sub ) );
+		$this->assertSame( '', $this->edit_screen_notice( wcs_get_subscription( $sub->get_id() ) ), '本來就不會有付款日，不可一直提醒' );
+	}
+
+	/**
+	 * 付款日由金流端控制、又沒有取消前的紀錄：同樣提醒一次，並寫明結束日期是取消時留下的
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_金流端自行排程_沒有紀錄_編輯頁提醒一次( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$sub = $this->forget( $this->cancel( $this->create_gateway_scheduled_subscription() ) );
+		$end = $sub->get_date( 'end' );
+
+		$sub = $this->reactivate( $sub );
+
+		$this->assertDates( $sub, 0, $end );
+		$notice = $this->edit_screen_notice( $sub );
+		$this->assertStringContainsString( '金流後台確認', $notice );
+		$this->assertStringContainsString( '取消時留下的', $notice );
+		$this->assertSame( '', $this->edit_screen_notice( wcs_get_subscription( $sub->get_id() ) ) );
+	}
+
+	/**
+	 * 付款日由金流端控制、管理員在列表恢復：列表已經提醒過，編輯頁不再提醒
+	 */
+	public function test_金流端自行排程_列表提醒過_編輯頁不再提醒(): void {
+		$this->use_hpos( true );
+		$sub = $this->cancel( $this->create_gateway_scheduled_subscription() );
+
+		$notice = $this->reactivate_from_list( $sub );
+
+		$this->assertStringContainsString( '金流後台確認', $notice );
+		$this->assertSame( '', $this->edit_screen_notice( wcs_get_subscription( $sub->get_id() ) ) );
 	}
 
 	/**
@@ -556,6 +593,80 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * 試用中、未付款時取消，之後款項才入帳：WCS 重算的付款日沒算到試用，會提早扣款。
+	 * 無法確定正確的首次扣款日，不填並提醒；試用結束日與到期日照原本的補回
+	 *
+	 * @dataProvider late_payment_modes
+	 *
+	 * @param bool   $hpos 是否啟用 HPOS
+	 * @param string $end  到期日，空字串為沒有
+	 */
+	public function test_試用中取消後才付款_不填付款日並提醒( bool $hpos, string $end ): void {
+		$this->use_hpos( $hpos );
+		$end   = $end ? $this->utc( $end ) : 0;
+		$trial = $this->utc( '+50 days' );
+		$sub   = $this->create_subscription( '-10 days', [ 'trial_end' => $trial, 'next_payment' => $trial, 'end' => $end ] );
+		$sub   = $this->pay( $this->cancel( $this->unpaid( $sub ) ) );
+		$this->assertSame( 'pending-cancel', $sub->get_status(), '前提：WCS 改成待取消' );
+		$this->assertLessThan( strtotime( '+40 days' ), $sub->get_time( 'end' ), '前提：WCS 算出的日期早於試用結束' );
+
+		$sub = $this->reactivate( $this->cancel( $sub ) );
+
+		$this->assertDates( $sub, 0, $end );
+		$this->assertSame( $trial, $sub->get_date( 'trial_end' ) );
+		foreach ( [ $this->notes( $sub ), $this->edit_screen_notice( $sub ) ] as $text ) {
+			$this->assertStringContainsString( '試用期間取消', $text );
+		}
+
+		// 還沒填就再取消、恢復：仍然不填
+		$sub = $this->reactivate( $this->cancel( $sub ) );
+		$this->assertDates( $sub, 0, $end );
+		$this->assertStringContainsString( '試用期間取消', $this->edit_screen_notice( $sub ) );
+
+		// 管理員填好後照填的，之後再取消、恢復也一樣
+		$sub->update_dates( [ 'next_payment' => $trial ] );
+		$this->assertSame( '', $this->edit_screen_notice( wcs_get_subscription( $sub->get_id() ) ) );
+		$this->assertDates( $this->reactivate( $this->cancel( wcs_get_subscription( $sub->get_id() ) ) ), $trial, $end );
+	}
+
+	/**
+	 * 試用結束後才取消、款項再入帳：付款日用付款後的，試用結束日也保留
+	 */
+	public function test_試用結束後取消_之後才付款_用付款後的日期(): void {
+		$this->use_hpos( true );
+		$trial = $this->utc( '-3 days' );
+		$sub   = $this->create_subscription( '-10 days', [ 'trial_end' => $trial, 'next_payment' => $this->utc( '+27 days' ) ] );
+		$sub   = $this->pay( $this->cancel( $this->unpaid( $sub ) ) );
+		$until = $sub->get_date( 'end' );
+
+		$sub = $this->reactivate( $this->cancel( $sub ) );
+
+		$this->assertDates( $sub, $until, 0 );
+		$this->assertSame( $trial, $sub->get_date( 'trial_end' ) );
+	}
+
+	/**
+	 * 沒有紀錄、還沒填付款日就再取消、恢復：仍然不推算
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_沒有紀錄_沒填付款日又取消再恢復_仍不推算( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$sub = $this->create_subscription( '-10 days', [ 'next_payment' => $this->utc( '+20 days' ) ] );
+		$sub->update_status( 'pending-cancel' );
+		$sub->update_dates( [ 'cancelled' => $this->utc( '-2 days' ) ] ); // 兩天前申請取消、現在才真正取消
+		$sub = $this->reactivate( $this->forget( $this->cancel( $sub ) ) );
+		$this->assertDates( $sub, 0, 0 );
+
+		$sub = $this->reactivate( $this->cancel( $sub ) );
+
+		$this->assertDates( $sub, 0, 0 );
+		$this->assertStringContainsString( '沒有下次付款日', $this->edit_screen_notice( $sub ) );
+	}
+
+	/**
 	 * 更新前就取消（沒有紀錄）：不推算、不排扣款、結束日期不動，編輯頁提醒到管理員填好為止
 	 *
 	 * @dataProvider legacy_cases
@@ -719,9 +830,35 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 			$this->assertStringContainsString( '兩筆都可能扣款', $text );
 		}
 
-		remove_all_actions( 'save_post' ); // wp-metabox 在模擬過後台畫面後存傳統訂單會觸發無關的權限提示
 		$new->update_status( 'cancelled' );
 		$this->assertSame( '', $this->edit_screen_notice( $sub ) );
+	}
+
+	/**
+	 * 新訂閱先取消、原訂閱恢復，之後新訂閱也恢復：從新訂閱這邊也要提醒
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_恢復重新訂購的訂閱_原訂閱仍啟用時也提醒( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$old = $this->cancel( $this->create_subscription( '-10 days', self::original() ) );
+		$new = $this->create_subscription( '-5 days', self::original() );
+		WCS_Related_Order_Store::instance()->add_relation( $new->get_parent(), $old, 'resubscribe' );
+		WCS_Related_Order_Store::instance()->add_relation( $new, $old, 'resubscribe' ); // 與 WCS 結帳時相同
+		$new = $this->cancel( wcs_get_subscription( $new->get_id() ) );
+		$old = $this->reactivate( wcs_get_subscription( $old->get_id() ) );
+		$this->assertSame( '', $this->edit_screen_notice( $old ), '前提：新訂閱已取消，不提醒' );
+
+		$new = $this->reactivate( $new );
+
+		foreach ( [ $this->notes( $new ), $this->edit_screen_notice( $new ) ] as $text ) {
+			$this->assertStringContainsString( "#{$old->get_id()}", $text );
+			$this->assertStringContainsString( '兩筆都可能扣款', $text );
+		}
+		$old->update_status( 'cancelled' );
+		$this->assertSame( '', $this->edit_screen_notice( $new ) );
 	}
 
 	/**
@@ -765,16 +902,8 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 		$this->use_hpos( true );
 		$sub = $this->create_subscription( '-60 days', [ 'end' => $this->utc( '-1 day' ) ] );
 		$sub = $this->cancel( $sub );
-		// WCS 只在後台載入這個檔案，測試環境要自己載入
-		require_once WC_Subscriptions_Core_Plugin::instance()->get_subscriptions_core_directory( 'includes/admin/wcs-admin-functions.php' );
-		set_current_screen( 'woocommerce_page_wc-orders--shop_subscription' );
 
-		$this->reactivate( $sub );
-
-		// WCS 7.2.0 起依使用者分開存，每則是陣列；更早的版本全站共用，每則是字串
-		$notices = get_transient( '_wcs_admin_notices_' . get_current_user_id() ) ?: get_transient( '_wcs_admin_notices' );
-		$notice  = $notices['error'][0] ?? '';
-		$this->assertStringContainsString( "#{$sub->get_id()}：", $notice['message'] ?? $notice );
+		$this->assertStringContainsString( "#{$sub->get_id()}：", $this->reactivate_from_list( $sub ) );
 	}
 
 	/**
@@ -1260,6 +1389,33 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * 在後台訂閱列表改回啟用中，回傳列表上的提醒
+	 *
+	 * @param \WC_Subscription $sub 訂閱
+	 */
+	private function reactivate_from_list( \WC_Subscription $sub ): string {
+		// WCS 只在後台載入這個檔案，測試環境要自己載入
+		require_once WC_Subscriptions_Core_Plugin::instance()->get_subscriptions_core_directory( 'includes/admin/wcs-admin-functions.php' );
+		set_current_screen( 'woocommerce_page_wc-orders--shop_subscription' );
+		$this->reactivate( $sub );
+
+		// WCS 7.2.0 起依使用者分開存，每則是陣列；更早的版本全站共用，每則是字串
+		$notices = get_transient( '_wcs_admin_notices_' . get_current_user_id() ) ?: get_transient( '_wcs_admin_notices' );
+		$notice  = $notices['error'][0] ?? '';
+		return $notice['message'] ?? $notice;
+	}
+
+	/**
+	 * 建立付款日由金流端控制的訂閱
+	 */
+	private function create_gateway_scheduled_subscription(): \WC_Subscription {
+		$sub = $this->create_subscription( '-20 days', [ 'next_payment' => $this->utc( '+10 days' ) ], false );
+		add_filter( 'woocommerce_subscription_is_manual', '__return_false' );
+		add_filter( 'woocommerce_subscription_payment_gateway_supports', '__return_true' );
+		return $sub;
+	}
+
+	/**
 	 * 等待中的排程時間
 	 *
 	 * @param string           $hook 排程名稱
@@ -1368,6 +1524,7 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 		$html = (string) ob_get_clean();
 		unset( $_GET['post'], $_GET['id'] );
 		set_current_screen( 'front' );
+		remove_all_actions( 'save_post' ); // wp-metabox 在模擬過後台畫面後存傳統訂單會觸發無關的權限提示
 		return $html;
 	}
 }

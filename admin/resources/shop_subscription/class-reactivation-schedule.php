@@ -24,14 +24,23 @@ if (!class_exists('WC_Subscriptions')) {
  */
 final class ReactivationSchedule {
 
-	/** 取消前的日期（UTC，沒有則為 0）：end、trial_end、next_payment；ended 是 WCS 取消時寫入的結束日期，用來判斷取消後有沒有人改過 */
+	/**
+	 * 取消前的日期（UTC，沒有則為 0）：end、trial_end、next_payment；ended 是 WCS 取消時寫入的結束日期，用來判斷取消後有沒有人改過；
+	 * reason（不一定有）是付款日無法確定的原因代碼，有值就不推算付款日
+	 */
 	public const SNAPSHOT_META = '_woomp_dates_before_cancellation';
 
 	/** 改回啟用中卻沒有下次付款日的原因代碼 */
 	public const MISSING_META = '_woomp_reactivated_without_next_payment';
 
-	/** 改回啟用中時，客人已用「重新訂購」建立的訂閱 ID */
+	/** 同上，但付款日由金流端控制、本來就不會有付款日：在編輯頁提醒一次就刪除 */
+	public const NOTICE_ONCE_META = '_woomp_reactivated_notice_once';
+
+	/** 改回啟用中時，客人已用「重新訂購」建立的（或原本的）訂閱 ID */
 	public const RESUBSCRIBED_META = '_woomp_reactivated_with_resubscribe';
+
+	/** 付款日無法確定的原因：管理員填好之前，再次取消、恢復也不推算 */
+	private const UNSURE_REASONS = [ 'unknown', 'no_record_with_end', 'no_record_endless', 'not_set', 'paid_in_trial' ];
 
 	/** 下次付款日至少要在多久以後（與 WCS 重新啟用時的預設門檻相同） */
 	private const MIN_LEAD = 2 * HOUR_IN_SECONDS;
@@ -72,7 +81,12 @@ final class ReactivationSchedule {
 			return;
 		}
 
-		$dates = self::read_dates( $subscription );
+		$dates  = self::read_dates( $subscription );
+		$reason = (string) $subscription->get_meta( self::MISSING_META );
+		if ( ! $dates['next_payment'] && \in_array( $reason, self::UNSURE_REASONS, true ) ) {
+			// 上次恢復後管理員還沒填付款日
+			$dates['reason'] = $reason;
+		}
 		if ( ! \in_array( $old_status, [ 'active', 'on-hold', 'pending' ], true ) ) {
 			// 已經在取消流程中（待取消 → 已取消、已取消 → 待取消），原本的日期以先前的紀錄為準；沒有紀錄就無從得知
 			$snapshot = $subscription->get_meta( self::SNAPSHOT_META );
@@ -83,6 +97,12 @@ final class ReactivationSchedule {
 				// 取消後款項才入帳：WCS 會重算付款日再改成待取消，付款日要用新的。
 				// 它同時把結束日期清成 0，那不是「沒有到期日」，仍用原本的。
 				$dates['end'] = $dates['end'] ?: $snapshot['end'];
+				// 試用結束日在取消時已被刪除，所以 WCS 重算時沒算到試用。取消當下試用還沒結束的，正確的首次扣款日無法確定
+				$dates['trial_end'] = $dates['trial_end'] ?: $snapshot['trial_end'];
+				if ( \wcs_date_to_time( $snapshot['trial_end'] ) > \wcs_date_to_time( $snapshot['ended'] ?? 0 ) ) {
+					$dates['next_payment'] = 0;
+					$dates['reason']       = 'paid_in_trial';
+				}
 			} else {
 				$dates = $snapshot;
 			}
@@ -93,6 +113,7 @@ final class ReactivationSchedule {
 		$subscription->delete_meta_data( self::SNAPSHOT_META );
 		$subscription->add_meta_data( self::SNAPSHOT_META, $dates, true );
 		$subscription->delete_meta_data( self::MISSING_META );
+		$subscription->delete_meta_data( self::NOTICE_ONCE_META );
 		$subscription->delete_meta_data( self::RESUBSCRIBED_META );
 	}
 
@@ -168,13 +189,28 @@ final class ReactivationSchedule {
 			\wc_get_logger()->error( "訂閱 #{$id} 改回啟用中，日期沒有存成功", [ 'source' => 'woomp-subscription' ] );
 		}
 
+		if ( $is_scheduled && 'unknown' === $reason ) {
+			$reason = 'gateway_unknown';
+		} elseif ( $is_scheduled && \in_array( $reason, self::UNSURE_REASONS, true ) ) {
+			$reason = 'gateway';
+		}
+
 		$resubscribed = self::get_running_resubscriptions( $stored );
+		$warnings     = \array_filter(
+			[
+				'' === $reason ? '' : self::get_missing_message( $reason ),
+				$resubscribed ? self::get_resubscribed_message( $resubscribed ) : '',
+			]
+		);
+		$is_noticed   = $warnings && self::add_admin_notice( $id, \implode( ' ', $warnings ) );
+
 		self::save_records(
 			$id,
 			[
 				self::SNAPSHOT_META     => null,
-				// 付款日由金流端控制的本來就不會有付款日，不留標記，只在這次提醒
 				self::MISSING_META      => $is_scheduled || '' === $reason ? null : $reason,
+				// 付款日由金流端控制的本來就不會有付款日，只提醒一次；管理員這次沒看到的（客人自己恢復、排程）留到編輯頁提醒
+				self::NOTICE_ONCE_META  => ! $is_scheduled || '' === $reason || $is_noticed ? null : $reason,
 				self::RESUBSCRIBED_META => $resubscribed ?: null,
 			]
 		);
@@ -187,21 +223,11 @@ final class ReactivationSchedule {
 				$changes[] = "{$label}：{$before[ $label ]} → {$after}";
 			}
 		}
-		$warnings = \array_filter(
-			[
-				'' === $reason ? '' : self::get_missing_message( $reason ),
-				$resubscribed ? self::get_resubscribed_message( $resubscribed ) : '',
-			]
-		);
 		if ( ! $changes && ! $warnings ) {
 			return;
 		}
 
 		$title = $changes ? \__( '訂閱從已取消改回啟用中，日期調整：', 'woomp' ) : \__( '訂閱從已取消改回啟用中。', 'woomp' );
-		// 編輯頁送出時由編輯頁自己提醒；沒有留標記的（金流端控制付款日）才在這裡提醒
-		if ( $warnings ) {
-			self::add_admin_notice( $id, \implode( ' ', $warnings ), $is_scheduled && '' !== $reason );
-		}
 		$subscription->add_order_note( \implode( "\n", \array_merge( [ $title ], $changes, $warnings ) ) );
 	}
 
@@ -224,7 +250,7 @@ final class ReactivationSchedule {
 	}
 
 	/**
-	 * 訂閱編輯頁：改回啟用中卻沒有下次付款日時提醒到管理員填好日期；已有重新訂購的訂閱時提醒到其中一筆停掉
+	 * 訂閱編輯頁：改回啟用中卻沒有下次付款日時提醒到管理員填好日期（付款日由金流端控制的只提醒一次）；已有重新訂購的訂閱時提醒到其中一筆停掉
 	 */
 	public static function render_edit_screen_notice(): void {
 		$screen = \function_exists( 'get_current_screen' ) ? \get_current_screen() : null;
@@ -243,6 +269,11 @@ final class ReactivationSchedule {
 		$reason   = (string) $subscription->get_meta( self::MISSING_META );
 		if ( '' !== $reason && $subscription->get_time( 'next_payment' ) <= \time() ) {
 			$messages[] = self::get_missing_message( $reason );
+		}
+		$once = (string) $subscription->get_meta( self::NOTICE_ONCE_META );
+		if ( '' !== $once ) {
+			$messages[] = self::get_missing_message( $once );
+			self::save_records( $subscription_id, [ self::NOTICE_ONCE_META => null ] );
 		}
 		if ( $subscription->meta_exists( self::RESUBSCRIBED_META ) ) {
 			// 其中一筆停掉後就不再提醒
@@ -292,7 +323,7 @@ final class ReactivationSchedule {
 	 */
 	public static function exclude_from_copy( $data ) {
 		if ( \is_array( $data ) ) {
-			unset( $data[ self::SNAPSHOT_META ], $data[ self::MISSING_META ], $data[ self::RESUBSCRIBED_META ] );
+			unset( $data[ self::SNAPSHOT_META ], $data[ self::MISSING_META ], $data[ self::NOTICE_ONCE_META ], $data[ self::RESUBSCRIBED_META ] );
 		}
 		return $data;
 	}
@@ -324,6 +355,10 @@ final class ReactivationSchedule {
 		if ( ! $dates['next_payment'] ) {
 			$dates['next_payment'] = $snapshot['next_payment'];
 			$dates['trial_end']    = $dates['trial_end'] ?: $snapshot['trial_end'];
+			if ( ! empty( $snapshot['reason'] ) ) {
+				$reason = $snapshot['reason'];
+				return $dates;
+			}
 		} elseif ( $subscription->get_time( 'next_payment' ) > \time() ) {
 			return $dates;
 		}
@@ -508,19 +543,21 @@ final class ReactivationSchedule {
 	}
 
 	/**
-	 * 客人用「重新訂購」建立、仍會扣款的訂閱
+	 * 和這筆有「重新訂購」關係、仍會扣款的訂閱：客人用這筆重新訂購的，以及這筆是從哪一筆重新訂購的
 	 *
-	 * @param \WC_Subscription $subscription 原本的訂閱.
+	 * @param \WC_Subscription $subscription 訂閱物件.
 	 *
 	 * @return int[] 訂閱 ID
 	 */
 	private static function get_running_resubscriptions( \WC_Subscription $subscription ): array {
-		$ids = [];
+		$others = \array_map( 'wcs_get_subscription', \WCS_Related_Order_Store::instance()->get_related_subscription_ids( $subscription, 'resubscribe' ) );
 		foreach ( $subscription->get_related_orders( 'ids', 'resubscribe' ) as $order_id ) {
-			foreach ( \wcs_get_subscriptions_for_order( $order_id, [ 'order_type' => 'parent' ] ) as $other ) {
-				if ( $other->get_id() !== $subscription->get_id() && $other->has_status( [ 'active', 'on-hold', 'pending' ] ) ) {
-					$ids[] = $other->get_id();
-				}
+			\array_push( $others, ...\array_values( \wcs_get_subscriptions_for_order( $order_id, [ 'order_type' => 'parent' ] ) ) );
+		}
+		$ids = [];
+		foreach ( \array_filter( $others ) as $other ) {
+			if ( $other->get_id() !== $subscription->get_id() && $other->has_status( [ 'active', 'on-hold', 'pending' ] ) ) {
+				$ids[] = $other->get_id();
 			}
 		}
 		return \array_values( \array_unique( $ids ) );
@@ -574,6 +611,8 @@ final class ReactivationSchedule {
 			'no_record_endless'  => \__( '這筆訂閱沒有取消前的付款日紀錄。依 WooCommerce Subscriptions 的紀錄，原本沒有到期日，結束日期已清空。請確認已付款到哪一天，再填下次付款日。', 'woomp' ),
 			'not_set'            => \__( '目前沒有未來的付款日。要繼續續訂，請填下次付款日。', 'woomp' ),
 			'gateway'            => \__( '付款日由金流服務控制，請到金流後台確認扣款是否仍有效。', 'woomp' ),
+			'paid_in_trial'      => \__( '這筆訂閱在試用期間取消，之後款項才入帳，無法確定正確的首次扣款日。請確認試用到哪一天，再填下次付款日。', 'woomp' ),
+			'gateway_unknown'    => \__( '付款日由金流服務控制，請到金流後台確認扣款是否仍有效。這筆訂閱也沒有取消前的日期紀錄，目前的結束日期是取消時留下的，請確認後改成正確的日期（確定沒有期限才清空）。', 'woomp' ),
 			'expired'            => \__( '原本的到期日已過。要繼續續訂，請先把結束日期改成未來的日期或清空，再填下次付款日。', 'woomp' ),
 			'no_more_payment'    => \__( '到期日之前已沒有下一期付款。要繼續續訂，請延後結束日期，再填下次付款日。', 'woomp' ),
 			'too_soon'           => \__( '算出的付款日在兩小時內，為避免立刻扣款沒有填入。請自行填下次付款日。', 'woomp' ),
@@ -585,28 +624,32 @@ final class ReactivationSchedule {
 	}
 
 	/**
-	 * 已有重新訂購的訂閱時的說明
+	 * 有重新訂購關係的訂閱也在啟用時的說明
 	 *
-	 * @param int[] $ids 重新訂購的訂閱 ID.
+	 * @param int[] $ids 另一筆訂閱的 ID.
 	 */
 	private static function get_resubscribed_message( array $ids ): string {
 		/* translators: %s: 訂閱編號 */
-		return \sprintf( \__( '客人取消後已用「重新訂購」建立訂閱 %s，和這筆同時啟用時兩筆都可能扣款。請確認要保留哪一筆，並取消另一筆。', 'woomp' ), '#' . \implode( '、#', $ids ) );
+		return \sprintf( \__( '這筆和訂閱 %s 是「重新訂購」的關係，同時啟用時兩筆都可能扣款。請確認要保留哪一筆，並取消另一筆。', 'woomp' ), '#' . \implode( '、#', $ids ) );
 	}
 
 	/**
 	 * 在後台下一個畫面提醒一次；從訂閱列表（批次操作）改回啟用中時不會進到編輯頁
 	 *
+	 * 編輯頁送出的不在這裡提醒，由編輯頁自己顯示。
+	 *
 	 * @param int    $subscription_id 訂閱 ID.
 	 * @param string $message         提醒內容.
-	 * @param bool   $on_edit_screen  從編輯頁送出時是否也要提醒（編輯頁不會自己提醒的才需要）.
+	 *
+	 * @return bool 是否已提醒
 	 */
-	private static function add_admin_notice( int $subscription_id, string $message, bool $on_edit_screen ): void {
+	private static function add_admin_notice( int $subscription_id, string $message ): bool {
 		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- 只用來判斷是不是編輯頁送出
-		if ( ! \is_admin() || \wp_doing_ajax() || ( isset( $_POST['order_status'] ) && ! $on_edit_screen ) || ! \get_current_user_id() || ! \function_exists( 'wcs_add_admin_notice' ) ) {
-			return;
+		if ( ! \is_admin() || \wp_doing_ajax() || isset( $_POST['order_status'] ) || ! \get_current_user_id() || ! \function_exists( 'wcs_add_admin_notice' ) ) {
+			return false;
 		}
 		\wcs_add_admin_notice( \sprintf( '#%d：%s', $subscription_id, $message ), 'error' );
+		return true;
 	}
 }
 
