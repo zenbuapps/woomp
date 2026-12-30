@@ -110,7 +110,7 @@ final class InoviceManagement {
 			\wp_nonce_field( self::NONCE_NAME . '_' . $order_or_subscription->get_id(), self::NONCE_NAME, false );
 		}
 
-		echo '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 [&_label]:block">';
+		echo '<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 [&_label]:block">';
 		\woocommerce_wp_select(
 			[
 				'id'      => 'woomp_invoice_management_select',
@@ -125,7 +125,7 @@ final class InoviceManagement {
 
 		$fields     = \Paynow_Einvoice::get_einvoice_fields();
 		$issue_type = $order_or_subscription ? (string) $order_or_subscription->get_meta( '_paynow_ei_issue_type', true ) : '';
-		echo '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 [&_label]:block">';
+		echo '<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 [&_label]:block">';
 		foreach ($fields as $field => $args) {
 			$input_type = match ($args['type']) {
 				'text' => 'woocommerce_wp_text_input',
