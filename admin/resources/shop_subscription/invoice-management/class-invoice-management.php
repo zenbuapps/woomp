@@ -7,6 +7,8 @@ declare (strict_types = 1);
 
 namespace J7\Woomp\Admin\InoviceManagement;
 
+use Automattic\WooCommerce\Utilities\OrderUtil;
+
 // 如果沒有啟用訂閱，就不初始化訂閱發票管理
 if (!class_exists('WC_Subscriptions')) {
 	return;
@@ -108,7 +110,7 @@ final class InoviceManagement {
 			\wp_nonce_field( self::NONCE_NAME . '_' . $order_or_subscription->get_id(), self::NONCE_NAME, false );
 		}
 
-		echo '<div class="grid grid-cols-4 gap-4 [&_label]:block">';
+		echo '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 [&_label]:block">';
 		\woocommerce_wp_select(
 			[
 				'id'      => 'woomp_invoice_management_select',
@@ -121,8 +123,9 @@ final class InoviceManagement {
 			);
 		echo '</div>';
 
-		$fields = \Paynow_Einvoice::get_einvoice_fields();
-		echo '<div class="grid grid-cols-4 gap-4 [&_label]:block">';
+		$fields     = \Paynow_Einvoice::get_einvoice_fields();
+		$issue_type = $order_or_subscription ? (string) $order_or_subscription->get_meta( '_paynow_ei_issue_type', true ) : '';
+		echo '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 [&_label]:block">';
 		foreach ($fields as $field => $args) {
 			$input_type = match ($args['type']) {
 				'text' => 'woocommerce_wp_text_input',
@@ -141,7 +144,7 @@ final class InoviceManagement {
 					'value'         => $value,
 					'class'         => ' w-full ',
 					'wrapper_class' => ( !$value && !\in_array($field, [ 'paynow_ei_carrier_type', 'paynow_ei_issue_type' ], true) ? ' tw-hidden' : '' ),
-					'options'       => $args['options'] ?? [],
+					'options'       => 'select' === $args['type'] ? $this->with_current_value( $field, $args['options'] ?? [], (string) $value, $issue_type ) : [],
 				]
 			);
 		}
@@ -150,6 +153,59 @@ final class InoviceManagement {
 		echo '</div>';
 	}
 
+
+	/**
+	 * 目前的值不在選項裡時（店家停用、移除，或還沒設定過），補成一個選項
+	 *
+	 * 否則瀏覽器會自動選第一個選項，店家不改欄位直接存檔，也會把客人的載具換掉。
+	 *
+	 * @param string                    $field      欄位名稱
+	 * @param array<string|int, string> $options    目前啟用的選項
+	 * @param string                    $value      目前的值
+	 * @param string                    $issue_type 目前的發票類型
+	 * @return array<string|int, string>
+	 */
+	private function with_current_value( string $field, array $options, string $value, string $issue_type ): array {
+		if ( isset( $options[ $value ] ) ) {
+			return $options;
+		}
+
+		// 載具的空值代表雲端載具；不是個人發票時只是沒有設定
+		if ( '' === $value && ! ( 'paynow_ei_carrier_type' === $field && 'b2c' === $issue_type ) ) {
+			return [ '' => __( '未設定', 'woomp' ) ] + $options;
+		}
+
+		$labels = [
+			'paynow_ei_issue_type'   => [
+				'donate' => __( 'Donate', 'paynow-einvoice' ),
+			],
+			'paynow_ei_carrier_type' => [
+				''                              => __( '雲端載具', 'paynow-einvoice' ),
+				'ei_carrier_type_mobile_code'   => __( 'Mobile Code', 'paynow-einvoice' ),
+				'ei_carrier_type_cdc_code'      => __( 'Citizen Digital Certificate', 'paynow-einvoice' ),
+				'ei_carrier_type_easycard_code' => __( 'Easy Card', 'paynow-einvoice' ),
+			],
+		];
+		/* translators: %s: 選項名稱 */
+		$label = \sprintf( __( '%s（已停用）', 'woomp' ), $labels[ $field ][ $value ] ?? $value );
+		return [ $value => $label ] + $options;
+	}
+
+	/**
+	 * 目前使用者能不能編輯這張訂單，標準與 WooCommerce 的訂單編輯頁相同
+	 *
+	 * HPOS 沒開同步時，文章表裡只有佔位文章，edit_post 查到的是一般文章的權限：
+	 * 訂單主管會被擋，「編輯」角色反而會過，所以要另外看訂單權限。
+	 *
+	 * @param int $order_id 訂單 ID
+	 * @return bool
+	 */
+	private function can_edit( int $order_id ): bool {
+		if ( ! OrderUtil::custom_orders_table_usage_is_enabled() ) {
+			return \current_user_can( 'edit_post', $order_id );
+		}
+		return \current_user_can( 'edit_shop_orders' ) && ( \current_user_can( 'edit_post', $order_id ) || \current_user_can( 'manage_woocommerce' ) );
+	}
 
 	/**
 	 * Enqueue scripts
@@ -182,7 +238,7 @@ final class InoviceManagement {
 
 		// nonce 綁定訂單 ID：同一次請求裡連帶儲存的其他訂單（例如母單、續訂單）不會被寫入
 		$nonce = \sanitize_text_field( \wp_unslash( $_POST[ self::NONCE_NAME ] ?? '' ) );
-		if ( ! \wp_verify_nonce( $nonce, self::NONCE_NAME . '_' . $post_id ) || ! \current_user_can( 'edit_post', $post_id ) ) {
+		if ( ! \wp_verify_nonce( $nonce, self::NONCE_NAME . '_' . $post_id ) || ! $this->can_edit( $post_id ) ) {
 			return;
 		}
 

@@ -380,4 +380,199 @@ final class PaynowInvoiceSaveLoopTest extends WP_UnitTestCase {
 		$this->assert_data( [ '_paynow_ei_ubn' => '33333333' ] + self::BEFORE, $first, '第一筆' );
 		$this->assert_data( [ '_paynow_ei_ubn' => '22222222' ] + self::BEFORE, $second, '第二筆' );
 	}
+
+	/** 載具設定：列出的啟用，其餘停用 */
+	private function enable_carriers( array $enabled ): void {
+		foreach ( [ 'cloud', 'mobile_code', 'cdc_code', 'easycard_code' ] as $carrier ) {
+			add_filter( "pre_option_wc_settings_tab_carrier_type_$carrier", static fn() => in_array( $carrier, $enabled, true ) ? 'yes' : 'no' );
+		}
+	}
+
+	/** 發票區塊的 DOM */
+	private function invoice_dom( int $id ): DOMXPath {
+		$dom = new DOMDocument();
+		$dom->loadHTML( '<?xml encoding="utf-8"?>' . $this->invoice_box( $id ), LIBXML_NOERROR );
+		return new DOMXPath( $dom );
+	}
+
+	/** 像瀏覽器一樣取出發票區塊會送出的欄位：下拉沒有選中項目時送出第一個選項 */
+	private function browser_fields( int $id ): array {
+		$xpath  = $this->invoice_dom( $id );
+		$fields = [];
+		foreach ( $xpath->query( '//input[@name]' ) as $input ) {
+			$fields[ $input->getAttribute( 'name' ) ] = $input->getAttribute( 'value' );
+		}
+		foreach ( $xpath->query( '//select[@name]' ) as $select ) {
+			$option = $xpath->query( './/option[@selected]', $select )->item( 0 ) ?? $xpath->query( './/option', $select )->item( 0 );
+			if ( $option ) {
+				$fields[ $select->getAttribute( 'name' ) ] = $option->getAttribute( 'value' );
+			}
+		}
+		return $fields;
+	}
+
+	private function option_label( int $id, string $field, string $value ): string {
+		$option = $this->invoice_dom( $id )->query( "//select[@name='$field']//option[@value='$value']" )->item( 0 );
+		return $option ? trim( $option->textContent ) : '';
+	}
+
+	/** 換掉訂閱的發票資料 */
+	private function replace_data( int $id, array $data ): void {
+		$subscription = wcs_get_subscription( $id );
+		foreach ( array_keys( Paynow_Einvoice::get_einvoice_fields() ) as $field ) {
+			$subscription->delete_meta_data( "_$field" );
+		}
+		foreach ( $data as $key => $value ) {
+			$subscription->update_meta_data( $key, $value );
+		}
+		$subscription->save();
+		$this->assert_data( $data, $id, '前提：換掉發票資料' );
+		$this->saves = 0;
+	}
+
+	/** 三種訂單表 × 目前的值已不在選項裡 */
+	public function disabled_values(): array {
+		$cases = [
+			'手機載具停用'   => [ [ '_paynow_ei_issue_type' => 'b2c', '_paynow_ei_carrier_type' => 'ei_carrier_type_mobile_code', '_paynow_ei_carrier_num' => '/ABC1234' ], [ 'cloud', 'cdc_code' ], 'paynow_ei_carrier_type' ],
+			'雲端載具停用'   => [ [ '_paynow_ei_issue_type' => 'b2c' ], [ 'mobile_code' ], 'paynow_ei_carrier_type' ],
+			'載具全部停用'   => [ [ '_paynow_ei_issue_type' => 'b2c', '_paynow_ei_carrier_type' => 'ei_carrier_type_cdc_code', '_paynow_ei_carrier_num' => 'AB12345678901234' ], [], 'paynow_ei_carrier_type' ],
+			'捐贈類型停用'   => [ [ '_paynow_ei_issue_type' => 'donate', '_paynow_ei_donate_org' => '919' ], [ 'cloud' ], 'paynow_ei_issue_type' ],
+			'捐贈單位已移除' => [ [ '_paynow_ei_issue_type' => 'donate', '_paynow_ei_donate_org' => '919' ], [ 'cloud' ], 'paynow_ei_donate_org' ],
+		];
+		$rows  = [];
+		foreach ( $this->modes() as $mode => $args ) {
+			foreach ( $cases as $name => $case ) {
+				$rows[ "{$mode}：{$name}" ] = array_merge( $args, $case );
+			}
+		}
+		return $rows;
+	}
+
+	/**
+	 * @testdox 目前的值已停用：標示「已停用」，不改欄位存檔時保留原值，主動改選時寫入新值
+	 * @dataProvider disabled_values
+	 */
+	public function test_disabled_value_is_kept( string $hpos, string $sync, array $data, array $carriers, string $field ): void {
+		$this->use_mode( $hpos, $sync );
+		$this->enable_carriers( $carriers );
+		add_filter( 'pre_option_wc_settings_tab_donate_org', static fn() => '' );
+		$id = $this->make_subscription();
+		$this->replace_data( $id, $data );
+
+		$this->assertStringEndsWith( '（已停用）', $this->option_label( $id, $field, $data[ "_$field" ] ?? '' ) );
+		$this->submit_edit_page( $id, $this->browser_fields( $id ) );
+		$this->assert_data( $data, $id, '不改欄位存檔' );
+
+		$this->saves = 0;
+		$this->submit_edit_page( $id, [ 'paynow_ei_issue_type' => 'b2b', 'paynow_ei_ubn' => '87654321' ] + $this->browser_fields( $id ) );
+		$this->assertSame( 'b2b', wcs_get_subscription( $id )->get_meta( '_paynow_ei_issue_type' ) );
+		$this->assertSame( '87654321', wcs_get_subscription( $id )->get_meta( '_paynow_ei_ubn' ) );
+	}
+
+	/**
+	 * @testdox 沒有發票資料的訂閱：不改欄位存檔不會寫進任何值，主動改選時照常寫入
+	 * @dataProvider modes
+	 */
+	public function test_empty_subscription_stays_empty( string $hpos, string $sync ): void {
+		$this->use_mode( $hpos, $sync );
+		$id = $this->make_subscription();
+		$this->replace_data( $id, [] );
+		foreach ( [ [ 'mobile_code', 'cdc_code' ], [ 'cloud', 'mobile_code' ], [] ] as $carriers ) {
+			$this->enable_carriers( $carriers );
+			$this->saves = 0;
+			$this->submit_edit_page( $id, $this->browser_fields( $id ) );
+			$this->assert_data( [], $id, '啟用：' . implode( '、', $carriers ) );
+		}
+		$this->enable_carriers( [ 'mobile_code' ] );
+		$this->assertSame( '未設定', $this->option_label( $id, 'paynow_ei_issue_type', '' ) );
+		$this->assertSame( '未設定', $this->option_label( $id, 'paynow_ei_carrier_type', '' ) );
+		$this->saves = 0;
+		$chosen      = [
+			'paynow_ei_issue_type'   => 'b2c',
+			'paynow_ei_carrier_type' => 'ei_carrier_type_mobile_code',
+			'paynow_ei_carrier_num'  => '/ABC1234',
+		];
+		$this->submit_edit_page( $id, $chosen + $this->browser_fields( $id ) );
+		$this->assert_data( array_combine( array_map( static fn( $key ) => "_$key", array_keys( $chosen ) ), $chosen ), $id, '主動改選' );
+	}
+
+	/**
+	 * @testdox 目前的值在選項裡時，不會多出選項
+	 */
+	public function test_enabled_value_adds_no_option(): void {
+		$this->enable_carriers( [ 'cloud', 'mobile_code' ] );
+		$id    = $this->make_subscription();
+		$xpath = $this->invoice_dom( $id );
+		foreach ( [ 'paynow_ei_issue_type', 'paynow_ei_carrier_type', 'paynow_ei_donate_org' ] as $field ) {
+			$this->assertSame( count( Paynow_Einvoice::get_einvoice_fields()[ $field ]['options'] ), $xpath->query( "//select[@name='$field']//option" )->length, $field );
+		}
+	}
+
+	/** 建立自訂角色的使用者並登入 */
+	private function login_with_caps( array $caps ): void {
+		$user = self::factory()->user->create_and_get( [ 'role' => 'subscriber' ] );
+		foreach ( $caps as $cap ) {
+			$user->add_cap( $cap );
+		}
+		wp_set_current_user( $user->ID );
+	}
+
+	private const ORDER_CAPS = [ 'edit_shop_orders', 'edit_others_shop_orders', 'publish_shop_orders', 'read_private_shop_orders', 'edit_private_shop_orders', 'edit_published_shop_orders' ];
+
+	/**
+	 * @testdox 有 manage_woocommerce 與訂單權限、沒有文章權限的角色，編輯頁能存發票欄位
+	 * @dataProvider modes
+	 */
+	public function test_order_manager_can_save( string $hpos, string $sync ): void {
+		$this->use_mode( $hpos, $sync );
+		$id = $this->make_subscription();
+		$this->login_with_caps( array_merge( self::ORDER_CAPS, [ 'manage_woocommerce' ] ) );
+		$this->submit_edit_page( $id, [ 'paynow_ei_ubn' => '87654321' ] );
+		$this->assert_data( [ '_paynow_ei_ubn' => '87654321' ] + self::BEFORE, $id );
+	}
+
+	/**
+	 * @testdox 直接觸發存檔事件：權限不足或表單驗證碼不對一律不寫入
+	 * @dataProvider modes
+	 */
+	public function test_unauthorized_users_cannot_save( string $hpos, string $sync ): void {
+		$this->use_mode( $hpos, $sync );
+		$id     = $this->make_subscription();
+		$submit = static function ( string $nonce ) use ( $id ): void {
+			$_POST = [
+				'woomp_invoice_management_nonce' => $nonce,
+				'paynow_ei_ubn'                  => '99999999',
+			];
+			do_action( 'woocommerce_process_shop_order_meta', $id, wcs_get_subscription( $id ) ); // phpcs:ignore
+			$_POST = [];
+		};
+		remove_all_actions( 'woocommerce_process_shop_order_meta' );
+		new InoviceManagement();
+		$action = "woomp_invoice_management_nonce_$id";
+
+		foreach ( [ 'editor', 'author', 'contributor', 'subscriber', 'customer' ] as $role ) {
+			wp_set_current_user( self::factory()->user->create( [ 'role' => $role ] ) );
+			$submit( wp_create_nonce( $action ) );
+			$this->assert_data( self::BEFORE, $id, $role );
+		}
+		// 有 manage_woocommerce 但沒有訂單權限：WC 的訂單頁打不開
+		$this->login_with_caps( [ 'manage_woocommerce' ] );
+		$submit( wp_create_nonce( $action ) );
+		$this->assert_data( self::BEFORE, $id, '只有 manage_woocommerce' );
+		// 只能編輯自己的訂單
+		$this->login_with_caps( [ 'edit_shop_orders' ] );
+		$submit( wp_create_nonce( $action ) );
+		$this->assert_data( self::BEFORE, $id, '只有 edit_shop_orders' );
+		// 只有訂單權限：HPOS 沒開同步時，WC 編輯頁不開放
+		if ( 'yes' === $hpos && 'no' === $sync ) {
+			$this->login_with_caps( self::ORDER_CAPS );
+			$submit( wp_create_nonce( $action ) );
+			$this->assert_data( self::BEFORE, $id, '只有訂單權限' );
+		}
+		$this->login_with_caps( array_merge( self::ORDER_CAPS, [ 'manage_woocommerce' ] ) );
+		foreach ( [ '', 'wrong', wp_create_nonce( 'woomp_invoice_management_nonce_' . ( $id + 1 ) ) ] as $nonce ) {
+			$submit( $nonce );
+			$this->assert_data( self::BEFORE, $id, "驗證碼：$nonce" );
+		}
+	}
 }
