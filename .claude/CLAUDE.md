@@ -241,6 +241,17 @@ V1（`payuni-credit-subscription`）以前付款成功只把卡設成預設，�
 - **續扣找卡**（`Request::find_renewal_card_token()`）：訂閱 `_payuni_v1_bound_token_id` 綁定的卡（同客人、V1 閘道）→ V1 閘道內的預設卡 → 最新一筆 V1 卡。沒有新 key 的舊訂閱從第 2 層開始，與以前相同；唯一差別是「cwtpfw 與 V1 都是預設」時改用 V1 預設卡（以前落到最新一筆）。
 - 沒有 WCS 時 `get_card_hash()` 照舊回空字串、綁訂閱略過。測試見 `PayuniV1SubscriptionTokenBindingTest`（含 WCS 排程續扣 hook 送出的 CreditHash 解密比對）。
 
+### 已取消的訂閱改回啟用中要補回日期（issue #222）
+
+WCS 不允許「已取消 → 啟用中」，是好用版用 `woocommerce_can_subscription_be_updated_to_active` 放行的，所以日期也要自己還原（`ReactivationSchedule`，`admin/resources/shop_subscription/`）。WCS 取消時會刪掉下次付款日與試用結束日，並把結束日期改成取消當下。
+
+- **取消前先記日期**：`woocommerce_subscription_pre_update_status`，從 active／on-hold／pending 轉到 cancelled／pending-cancel 時存 `_woomp_dates_before_cancellation`（UTC）。待取消 → 已取消不記，那時的結束日期是預付期結束日。用完就刪，不複製到續訂單。
+- **下次付款日**：原本的付款日在 2 小時以後就沿用；否則用 WCS 的 `calculate_date( 'next_payment' )`，從最後一次付款照週期往後推到 2 小時以後（試用後首期、同步扣款從原本的付款日推）。取消期間跨過的付款日不補扣。
+- **在 clone 上計算**，算出未來的日期才 `update_dates()`。過去的付款日不可寫進正式的訂閱，以免被排程後立刻扣款。WCS 的 `set_*_date()` 不轉型，要傳 `WC_DateTime`。
+- **算不出來就不填**：到期日已過、到期日前沒有下一期、2 小時內、金流端自行排程、沒有紀錄又無法確定。原因存 `_woomp_reactivated_without_next_payment`，編輯頁提醒到管理員填好為止；結束日期保留，不變成無限期；取消日期一定清掉，否則管理員改日期會被 WCS 擋下。
+- **更新前就取消的訂閱沒有紀錄**：經過待取消的用 WCS 自己存的 `end_date_pre_cancellation`；直接取消的，只有商品沒有到期設定、不在試用首期、不是同步扣款才推算，並在備註請管理員確認。
+- 只處理這一次轉換的那一筆，不掃描、不批次補其他訂閱。測試見 `SubscriptionReactivationDatesTest`（需要真的 WCS）。
+
 ### HPOS 相容性
 
 WooCommerce 7.1 起引入高效能訂單儲存（HPOS），訂單資料改存於專屬資料表而非 `wp_postmeta`。本外掛已完整宣告並實作 HPOS 相容。
