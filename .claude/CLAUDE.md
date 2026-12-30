@@ -258,6 +258,7 @@ WooCommerce 7.1 起引入高效能訂單儲存（HPOS），訂單資料改存於
 **Hook 遷移原則**：
 - `save_post_shop_order` 已全面改為 `woocommerce_process_shop_order_meta`
 - 掛 `save_post` 寫訂單資料一定要先確認自己的表單有送出（nonce＋權限＋欄位存在）：傳統訂單表下，改狀態、續訂、排程、REST、批次操作都會觸發 `save_post`；HPOS 開啟同步時，在裡面呼叫 `$order->save()` 還會無限遞迴。`InoviceManagement::save_meta_box()` 以前沒檢查，會清空 PayNow 的統編、抬頭、載具，公司發票開成個人發票。nonce 綁訂單 ID，同一次請求連帶儲存的母單、續訂單才不會被寫入。測試見 `PaynowInvoiceDataKeptTest`
+- 後台編輯頁的欄位一律掛 `woocommerce_process_shop_order_meta`（訂閱也是走這個事件；傳統訂單表與 HPOS 都只在編輯頁真的送出時觸發一次），不要掛 `save_post`：HPOS 開啟同步時，在 `save_post` 裡再存同一筆會無限迴圈，連取消訂閱都會卡住；沒開同步時則根本不觸發，值存不進去。HPOS 傳進來的訂單物件之後還會被 WC、WCS 存檔，要改同一個物件，不要另外讀一份。`InoviceManagement::save_meta_box()` 另以訂單 ID 防重入（`try`／`finally`）。測試見 `PaynowInvoiceSaveLoopTest`（走 WC 真正的編輯頁存檔流程，並限制 `save_post` 次數）
 - 後台訂單列表欄位、批次操作、Meta Box 均採用 HPOS 雙重註冊（傳統 post 型 + `woocommerce_shop_order_list_table_*` hook 並存）
 
 ## 常用指令
