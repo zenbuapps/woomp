@@ -55,6 +55,7 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 	 */
 	public function tearDown(): void {
 		remove_all_filters( 'pre_option_' . CustomOrdersTableController::CUSTOM_ORDERS_TABLE_USAGE_ENABLED_OPTION );
+		remove_all_filters( 'pre_option_woocommerce_custom_orders_table_data_sync_enabled' );
 		unset( $_GET['post'], $_GET['id'] );
 		set_current_screen( 'front' );
 		parent::tearDown();
@@ -283,7 +284,7 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 	/**
 	 * 付款日由金流端控制：不自己補，提醒管理員
 	 */
-	public function test_金流端自行排程_不補付款日並提醒(): void {
+	public function test_金流端自行排程_不補付款日_只提醒一次(): void {
 		$this->use_hpos( true );
 		$sub = $this->create_subscription( '-20 days', [ 'next_payment' => $this->utc( '+10 days' ) ], false );
 		add_filter( 'woocommerce_subscription_is_manual', '__return_false' );
@@ -293,7 +294,8 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 
 		$this->assertSame( 0, $sub->get_date( 'next_payment' ) );
 		$this->assertSame( 0, $sub->get_date( 'end' ) );
-		$this->assertStringContainsString( '金流', $this->edit_screen_notice( $sub ) );
+		$this->assertStringContainsString( '金流後台確認', $this->notes( $sub ) );
+		$this->assertSame( '', $this->edit_screen_notice( $sub ), '本來就不會有付款日，編輯頁不可一直提醒' );
 	}
 
 	/**
@@ -348,76 +350,397 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * 更新前就取消（沒有紀錄）、商品沒有到期設定：用 WCS 的算法補
+	 * 恢復前用 update_dates() 指定了日期：照指定的，不用取消前的紀錄
 	 *
 	 * @dataProvider hpos_modes
 	 *
 	 * @param bool $hpos 是否啟用 HPOS
 	 */
-	public function test_更新前取消_無到期設定的商品_用WCS算法補( bool $hpos ): void {
+	public function test_恢復前已指定日期_不被紀錄蓋掉( bool $hpos ): void {
 		$this->use_hpos( $hpos );
-		$start = $this->utc( '-20 days' );
-		$sub   = $this->create_subscription( $start, [ 'next_payment' => $this->utc( '+10 days' ) ] );
+		[ $next, $end ] = [ $this->utc( '+60 days' ), $this->utc( '+400 days' ) ];
+		$sub            = $this->cancel( $this->create_subscription( '-10 days', self::original() ) );
+		$sub->update_dates( [ 'cancelled' => 0, 'end' => $end, 'next_payment' => $next ] );
 
-		$sub = $this->reactivate( $this->forget( $this->cancel( $sub ) ) );
+		$sub = $this->reactivate( $sub );
 
-		$expected = wcs_add_time( 1, 'month', strtotime( $start . ' UTC' ), 'offset_site_time' );
-		$this->assertSame( gmdate( 'Y-m-d H:i:s', $expected ), $sub->get_date( 'next_payment' ) );
-		$this->assertSame( 0, $sub->get_date( 'end' ) );
-		$this->assertStringContainsString( '沒有取消前的日期紀錄', $this->notes( $sub ) );
+		$this->assertDates( $sub, $next, $end );
+		$this->assertStringNotContainsString( '改回啟用中', $this->notes( $sub ), '日期沒有變動就不寫備註' );
+		$this->assertFalse( $sub->meta_exists( self::SNAPSHOT ) );
+		$this->assertSame( '', $this->edit_screen_notice( $sub ) );
 	}
 
 	/**
-	 * 更新前就取消、商品有到期設定：不猜，不變成無限期，提醒管理員
+	 * REST API 同時送狀態與日期：照指定的
+	 *
+	 * @dataProvider rest_modes
+	 *
+	 * @param bool   $hpos  是否啟用 HPOS
+	 * @param string $field 狀態欄位（status 走 set_status()，transition_status 走 update_status()）
 	 */
-	public function test_更新前取消_有到期設定的商品_不猜並提醒(): void {
-		$this->use_hpos( true );
-		$sub = $this->create_subscription( '-20 days', [ 'next_payment' => $this->utc( '+10 days' ), 'end' => $this->utc( '+200 days' ) ], true, [ '_subscription_length' => 12 ] );
-		$sub = $this->forget( $this->cancel( $sub ) );
+	public function test_REST指定日期_不被紀錄蓋掉( bool $hpos, string $field ): void {
+		$this->use_hpos( $hpos );
+		[ $next, $end ] = [ $this->utc( '+60 days' ), $this->utc( '+400 days' ) ];
+		$sub            = $this->cancel( $this->create_subscription( '-10 days', self::original() ) );
+
+		$sub = $this->rest( $sub, [ $field => 'active', 'cancelled_date' => '', 'end_date' => $end, 'next_payment_date' => $next ] );
+
+		$this->assertDates( $sub, $next, $end );
+		$this->assertStringNotContainsString( '日期調整', $this->notes( $sub ) );
+	}
+
+	/**
+	 * HPOS 模式 × REST 狀態欄位
+	 *
+	 * @return array<string, array{0: bool, 1: string}>
+	 */
+	public function rest_modes(): array {
+		return [
+			'HPOS 關 status'            => [ false, 'status' ],
+			'HPOS 關 transition_status' => [ false, 'transition_status' ],
+			'HPOS 開 status'            => [ true, 'status' ],
+			'HPOS 開 transition_status' => [ true, 'transition_status' ],
+		];
+	}
+
+	/**
+	 * 其他程式在 cancelled_to_active 事件裡指定日期：照指定的，不論用事件的物件或自己重新讀取的物件
+	 *
+	 * @dataProvider hook_modes
+	 *
+	 * @param bool $hpos   是否啟用 HPOS
+	 * @param bool $reload 是否用另外讀取的物件
+	 */
+	public function test_恢復事件中指定日期_不被紀錄蓋掉( bool $hpos, bool $reload ): void {
+		$this->use_hpos( $hpos );
+		$next = $this->utc( '+45 days' );
+		$sub  = $this->cancel( $this->create_subscription( '-10 days', self::original() ) );
+		add_action(
+			'woocommerce_subscription_status_cancelled_to_active',
+			static fn( $s ) => ( $reload ? wcs_get_subscription( $s->get_id() ) : $s )->update_dates( [ 'cancelled' => 0, 'end' => 0, 'next_payment' => $next ] )
+		);
+
+		$sub->update_status( 'active' );
+		$this->assertDates( wcs_get_subscription( $sub->get_id() ), $next, 0 );
+		$sub->save(); // 呼叫端手上的物件再存一次，日期也不變
+		$this->assertDates( wcs_get_subscription( $sub->get_id() ), $next, 0 );
+	}
+
+	/**
+	 * HPOS 模式 × 是否重新讀取物件
+	 *
+	 * @return array<string, array{0: bool, 1: bool}>
+	 */
+	public function hook_modes(): array {
+		return [
+			'HPOS 關 同一物件' => [ false, false ],
+			'HPOS 關 重新讀取' => [ false, true ],
+			'HPOS 開 同一物件' => [ true, false ],
+			'HPOS 開 重新讀取' => [ true, true ],
+		];
+	}
+
+	/**
+	 * 取消後只改了結束日期（沒清取消日期）：結束日期照指定的，付款日用紀錄補
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_取消後只改結束日期_結束日期照指定的( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$dates = self::original();
+		$end   = $this->utc( '+400 days' );
+		$sub   = $this->cancel( $this->create_subscription( '-10 days', $dates ) );
+
+		$sub = $this->rest( $sub, [ 'status' => 'active', 'end_date' => $end ] );
+
+		$this->assertDates( $sub, $dates['next_payment'], $end );
+	}
+
+	/**
+	 * 只清掉取消日期、沒有指定其他日期：仍用紀錄補回
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_只清掉取消日期_仍用紀錄補回( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$dates = self::original();
+		$sub   = $this->cancel( $this->create_subscription( '-10 days', $dates ) );
+		$sub->delete_date( 'cancelled' );
+
+		$this->assertDates( $this->reactivate( $sub ), $dates['next_payment'], $dates['end'] );
+	}
+
+	/**
+	 * 待取消用 WCS 原本的功能恢復後紀錄要清掉；店家改日期後用 REST 取消、恢復，維持店家改的日期
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_待取消恢復後_清掉紀錄_之後不會用到舊日期( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$sub = $this->create_subscription( '-10 days', self::original() );
+		$sub->update_status( 'pending-cancel' );
+		$this->assertTrue( wcs_get_subscription( $sub->get_id() )->meta_exists( self::SNAPSHOT ), '前提：待取消時有紀錄' );
+		$sub->update_status( 'active' );
+		$this->assertSame( [], $this->raw_meta( $sub, self::SNAPSHOT ) );
+
+		[ $next, $end ] = [ $this->utc( '+80 days' ), $this->utc( '+300 days' ) ];
+		$sub            = wcs_get_subscription( $sub->get_id() );
+		$sub->update_dates( [ 'next_payment' => $next, 'end' => $end ] );
+		$sub = $this->rest( $this->rest( $sub, [ 'status' => 'cancelled' ] ), [ 'status' => 'active' ] );
+
+		$this->assertDates( $sub, $next, $end );
+	}
+
+	/**
+	 * 同一個物件：待取消 → 啟用中 → 改日期 → 取消 → 啟用中，用最新的日期
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_同一物件待取消恢復後再取消_用最新的日期( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$sub = $this->create_subscription( '-10 days', self::original() );
+		$sub->update_status( 'pending-cancel' );
+		$sub->update_status( 'active' );
+		[ $next, $end ] = [ $this->utc( '+80 days' ), $this->utc( '+300 days' ) ];
+		$sub->update_dates( [ 'next_payment' => $next, 'end' => $end ] );
+		$sub->update_status( 'cancelled' );
+		$this->assertCount( 1, $this->raw_meta( $sub, self::SNAPSHOT ) );
+		$sub->update_status( 'active' );
+
+		$this->assertDates( wcs_get_subscription( $sub->get_id() ), $next, $end );
+		$this->assertSame( [], $this->raw_meta( $sub, self::SNAPSHOT ) );
+	}
+
+	/**
+	 * 未付款時取消，之後款項才入帳（WCS 會從已取消改成待取消並重算付款日），再取消、恢復：
+	 * 用付款後的付款日；WCS 重算時清掉的到期日仍用原本的
+	 *
+	 * @dataProvider late_payment_modes
+	 *
+	 * @param bool   $hpos 是否啟用 HPOS
+	 * @param string $end  到期日，空字串為沒有
+	 */
+	public function test_取消後才付款_用付款後的日期( bool $hpos, string $end ): void {
+		$this->use_hpos( $hpos );
+		$end = $end ? $this->utc( $end ) : 0;
+		$sub = $this->cancel( $this->unpaid( $this->create_subscription( '-10 days', [ 'next_payment' => $this->utc( '+20 days' ), 'end' => $end ] ) ) );
+
+		$sub = $this->pay( $sub );
+		$this->assertSame( 'pending-cancel', $sub->get_status(), '前提：WCS 改成待取消' );
+		$paid_until = $sub->get_date( 'end' );
+		$this->assertGreaterThan( strtotime( '+25 days' ), wcs_date_to_time( $paid_until ), '前提：已付到一個月後' );
+
+		$this->assertDates( $this->reactivate( $this->cancel( $sub ) ), $paid_until, $end );
+	}
+
+	/**
+	 * HPOS 模式 × 有無到期日
+	 *
+	 * @return array<string, array{0: bool, 1: string}>
+	 */
+	public function late_payment_modes(): array {
+		return [
+			'HPOS 關 沒有到期日' => [ false, '' ],
+			'HPOS 關 有到期日'  => [ false, '+200 days' ],
+			'HPOS 開 沒有到期日' => [ true, '' ],
+			'HPOS 開 有到期日'  => [ true, '+200 days' ],
+		];
+	}
+
+	/**
+	 * 更新前就取消（沒有紀錄）：不推算、不排扣款、結束日期不動，編輯頁提醒到管理員填好為止
+	 *
+	 * @dataProvider legacy_cases
+	 *
+	 * @param bool   $hpos 是否啟用 HPOS
+	 * @param string $case 取消前的狀況
+	 */
+	public function test_更新前取消_不推算並提醒( bool $hpos, string $case ): void {
+		$this->use_hpos( $hpos );
+		$dates = [ 'next_payment' => $this->utc( '延後付款日' === $case ? '+90 days' : '+20 days' ) ];
+		if ( '購買時有期限' === $case ) {
+			$dates['end'] = $this->utc( '+350 days' );
+		}
+		$sub = $this->create_subscription( '-10 days', $dates, false, [ '_subscription_length' => isset( $dates['end'] ) ? 12 : 0 ] );
+		if ( '提前續訂' === $case ) {
+			$renewal = wcs_create_renewal_order( $sub );
+			$renewal->update_meta_data( '_subscription_renewal_early', $sub->get_id() );
+			$renewal->set_date_paid( time() );
+			$renewal->set_status( 'completed' );
+			$renewal->save();
+			wcs_update_dates_after_early_renewal( wcs_get_subscription( $sub->get_id() ), $renewal );
+			$sub = wcs_get_subscription( $sub->get_id() );
+		}
+		foreach ( $sub->get_items() as $item ) { // 商品後來改成無期限
+			$product = $item->get_product();
+			$product->update_meta_data( '_subscription_length', 0 );
+			$product->save();
+		}
+		$sub = $this->forget( $this->cancel( wcs_get_subscription( $sub->get_id() ) ) );
 		$end = $sub->get_date( 'end' );
 
 		$sub = $this->reactivate( $sub );
 
-		$this->assertSame( 0, $sub->get_date( 'next_payment' ) );
-		$this->assertSame( $end, $sub->get_date( 'end' ), '結束日期保留，不變成無限期' );
+		$this->assertDates( $sub, 0, $end );
 		$this->assertSame( 0, $sub->get_date( 'cancelled' ), '清掉取消日期，管理員才能自己改日期' );
-		$this->assertStringContainsString( '沒有下次付款日', $this->edit_screen_notice( $sub ) );
+		foreach ( [ $this->notes( $sub ), $this->edit_screen_notice( $sub ) ] as $text ) {
+			$this->assertStringContainsString( '沒有下次付款日', $text );
+			$this->assertStringContainsString( '無法確定原本的到期日', $text );
+		}
 
-		// 清掉取消日期後，管理員可以直接填
+		// 管理員填好就不再提醒
 		$sub->update_dates( [ 'end' => $this->utc( '+90 days' ), 'next_payment' => $this->utc( '+5 days' ) ] );
-		$this->assertGreaterThan( time(), $sub->get_time( 'next_payment' ) );
+		$this->assertSame( '', $this->edit_screen_notice( $sub ) );
 	}
 
 	/**
-	 * 更新前就取消、當時經過待取消：用 WCS 自己存的原始到期日
+	 * HPOS 模式 × 更新前取消的狀況
+	 *
+	 * @return array<string, array{0: bool, 1: string}>
 	 */
-	public function test_更新前取消_經過待取消_用WCS存的到期日(): void {
-		$this->use_hpos( true );
-		$end = $this->utc( '+200 days' );
-		$sub = $this->create_subscription( '-20 days', [ 'next_payment' => $this->utc( '+10 days' ), 'end' => $end ], true, [ '_subscription_length' => 12 ] );
+	public function legacy_cases(): array {
+		$cases = [];
+		foreach ( [ '一般', '提前續訂', '延後付款日', '購買時有期限' ] as $case ) {
+			$cases[ "HPOS 關 {$case}" ] = [ false, $case ];
+			$cases[ "HPOS 開 {$case}" ] = [ true, $case ];
+		}
+		return $cases;
+	}
+
+	/**
+	 * 更新前就取消、當時經過待取消：只補 WCS 自己存的到期日（含「沒有到期日」），付款日仍由管理員填
+	 *
+	 * @dataProvider legacy_pending_cancel_cases
+	 *
+	 * @param bool   $hpos 是否啟用 HPOS
+	 * @param string $end  原本的到期日，空字串為沒有
+	 * @param string $text 提醒要寫明的內容
+	 */
+	public function test_更新前取消_經過待取消_只補WCS存的到期日( bool $hpos, string $end, string $text ): void {
+		$this->use_hpos( $hpos );
+		$end = $end ? $this->utc( $end ) : 0;
+		$sub = $this->create_subscription( '-10 days', [ 'next_payment' => $this->utc( '+90 days' ), 'end' => $end ] );
 		$sub->update_status( 'pending-cancel' );
 		// 模擬兩天前申請取消、現在才真正取消
 		$sub->update_dates( [ 'cancelled' => $this->utc( '-2 days' ) ] );
 
 		$sub = $this->reactivate( $this->forget( $this->cancel( $sub ) ) );
 
-		$this->assertSame( $end, $sub->get_date( 'end' ) );
-		$this->assertGreaterThan( time() + 2 * HOUR_IN_SECONDS, $sub->get_time( 'next_payment' ) );
+		$this->assertDates( $sub, 0, $end );
+		$this->assertStringContainsString( $text, $this->notes( $sub ) );
+		$this->assertStringContainsString( $text, $this->edit_screen_notice( $sub ) );
 	}
 
 	/**
-	 * 更新前就取消、同步扣款日的訂閱：不猜，提醒管理員
+	 * HPOS 模式 × WCS 存的到期日
+	 *
+	 * @return array<string, array{0: bool, 1: string, 2: string}>
 	 */
-	public function test_更新前取消_同步扣款_不猜並提醒(): void {
+	public function legacy_pending_cancel_cases(): array {
+		return [
+			'HPOS 關 有到期日'  => [ false, '+200 days', '到期日已補回' ],
+			'HPOS 關 沒有到期日' => [ false, '', '原本沒有到期日' ],
+			'HPOS 開 有到期日'  => [ true, '+200 days', '到期日已補回' ],
+			'HPOS 開 沒有到期日' => [ true, '', '原本沒有到期日' ],
+		];
+	}
+
+	/**
+	 * 更新前「取消後才付款」的訂閱：WCS 存的到期日是它自己清空後的 0，不可信，不可變成無限期
+	 */
+	public function test_更新前取消後才付款_不可變成無限期(): void {
 		$this->use_hpos( true );
-		$sub = $this->create_subscription( '-20 days', [ 'next_payment' => $this->utc( '+10 days' ) ] );
-		$sub->update_meta_data( '_contains_synced_subscription', 'true' );
-		$sub->save();
+		$sub = $this->create_subscription( '-10 days', self::original() );
+		$sub = $this->cancel( $this->unpaid( $sub ) );
+		$sub->update_dates( [ 'cancelled' => $this->utc( '-2 days' ) ] );
+		$sub = $this->forget( $this->pay( $this->forget( $sub ) ) );
+		$this->assertSame( 'pending-cancel', $sub->get_status() );
+		$this->assertEmpty( $sub->get_meta( 'end_date_pre_cancellation' ), '前提：WCS 存成沒有到期日' );
 
 		$sub = $this->reactivate( $this->forget( $this->cancel( $sub ) ) );
 
+		$this->assertNotSame( 0, $sub->get_date( 'end' ) );
 		$this->assertSame( 0, $sub->get_date( 'next_payment' ) );
-		$this->assertStringContainsString( '沒有下次付款日', $this->edit_screen_notice( $sub ) );
+		$this->assertStringContainsString( '無法確定原本的到期日', $this->edit_screen_notice( $sub ) );
+	}
+
+	/**
+	 * 付款日填好就清掉提醒標記：之後扣完最後一期、付款日被 WCS 清空時不可再提醒
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_填好付款日後_不再提醒( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$sub = $this->cancel( $this->create_subscription( '-60 days', [ 'next_payment' => $this->utc( '-5 days' ), 'end' => $this->utc( '-1 day' ) ] ) );
+		$sub = $this->reactivate( $sub );
+		$sub->update_meta_data( '_third_party', 'v' ); // 呼叫端還沒存檔的 meta 不可遺失
+		$sub->update_dates( [ 'end' => $this->utc( '+40 days' ), 'next_payment' => $this->utc( '+5 days' ) ] );
+		$this->assertSame( [], $this->raw_meta( $sub, ReactivationSchedule::MISSING_META ) );
+		$sub->save();
+		$sub = wcs_get_subscription( $sub->get_id() );
+		$this->assertSame( 'v', $sub->get_meta( '_third_party' ) );
+		$this->assertDates( $sub, $sub->get_date( 'next_payment' ), $sub->get_date( 'end' ) );
+
+		$sub->delete_date( 'next_payment' );
+
+		$this->assertSame( '', $this->edit_screen_notice( wcs_get_subscription( $sub->get_id() ) ) );
+	}
+
+	/**
+	 * 已有重新訂購的訂閱：備註與提醒寫明兩筆都可能扣款；那筆取消後就不再提醒
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_已有重新訂購的訂閱_提醒可能重複扣款( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$dates = self::original();
+		$sub   = $this->cancel( $this->create_subscription( '-10 days', $dates ) );
+		$order = wcs_create_resubscribe_order( $sub );
+		$new   = wcs_create_subscription( [ 'order_id' => $order->get_id(), 'customer_id' => $sub->get_customer_id(), 'billing_period' => 'month', 'billing_interval' => 1 ] );
+		$new->update_status( 'active' );
+
+		$sub = $this->reactivate( wcs_get_subscription( $sub->get_id() ) );
+
+		$this->assertDates( $sub, $dates['next_payment'], $dates['end'] );
+		foreach ( [ $this->notes( $sub ), $this->edit_screen_notice( $sub ) ] as $text ) {
+			$this->assertStringContainsString( "#{$new->get_id()}", $text );
+			$this->assertStringContainsString( '兩筆都可能扣款', $text );
+		}
+
+		remove_all_actions( 'save_post' ); // wp-metabox 在模擬過後台畫面後存傳統訂單會觸發無關的權限提示
+		$new->update_status( 'cancelled' );
+		$this->assertSame( '', $this->edit_screen_notice( $sub ) );
+	}
+
+	/**
+	 * 傳統訂單表開同步：恢復後兩邊的資料表都不留紀錄
+	 */
+	public function test_同步模式_兩邊都不留紀錄(): void {
+		global $wpdb;
+		$this->use_hpos( false );
+		add_filter( 'pre_option_woocommerce_custom_orders_table_data_sync_enabled', static fn() => 'yes' );
+		$dates = self::original();
+		$sub   = $this->cancel( $this->create_subscription( '-10 days', $dates ) );
+		$count = static fn() => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}wc_orders_meta WHERE order_id = %d AND meta_key = %s", $sub->get_id(), self::SNAPSHOT ) ); // phpcs:ignore WordPress.DB
+		$this->assertSame( 1, $count(), '前提：紀錄有同步到 HPOS' );
+
+		$sub = $this->reactivate( $sub );
+
+		$this->assertSame( 0, $count() );
+		$this->assertSame( [], $this->raw_meta( $sub, self::SNAPSHOT ) );
+		$this->assertDates( $sub, $dates['next_payment'], $dates['end'] );
 	}
 
 	/**
@@ -750,6 +1073,85 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 		$renewal = wcs_create_renewal_order( $sub );
 
 		$this->assertFalse( wc_get_order( $renewal->get_id() )->meta_exists( self::SNAPSHOT ) );
+	}
+
+	/**
+	 * 審查報告用的原始日期
+	 *
+	 * @return array{next_payment: string, end: string}
+	 */
+	private static function original(): array {
+		return [
+			'next_payment' => gmdate( 'Y-m-d H:i:s', strtotime( '+20 days' ) ),
+			'end'          => gmdate( 'Y-m-d H:i:s', strtotime( '+200 days' ) ),
+		];
+	}
+
+	/**
+	 * 日期與付款排程都正確
+	 *
+	 * @param \WC_Subscription $sub  訂閱
+	 * @param string|int       $next 下次付款日
+	 * @param string|int       $end  結束日期
+	 */
+	private function assertDates( \WC_Subscription $sub, $next, $end ): void {
+		$this->assertSame( 'active', $sub->get_status() );
+		$this->assertSame( [ $next, $end ], [ $sub->get_date( 'next_payment' ), $sub->get_date( 'end' ) ], '下次付款日、結束日期' );
+		$this->assertSame( $next ? [ wcs_date_to_time( $next ) ] : [], $this->scheduled( self::PAYMENT_HOOK, $sub ), '付款排程' );
+	}
+
+	/**
+	 * 透過 REST API 更新並重新讀取
+	 *
+	 * @param \WC_Subscription $sub    訂閱
+	 * @param array            $params 參數
+	 */
+	private function rest( \WC_Subscription $sub, array $params ): \WC_Subscription {
+		$request = new \WP_REST_Request( 'PUT', '/wc/v3/subscriptions/' . $sub->get_id() );
+		$request->set_body_params( $params );
+		$response = rest_get_server()->dispatch( $request );
+		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+		return wcs_get_subscription( $sub->get_id() );
+	}
+
+	/**
+	 * 改成還沒付款的訂閱（例如等 ATM 轉帳）
+	 *
+	 * @param \WC_Subscription $sub 訂閱
+	 */
+	private function unpaid( \WC_Subscription $sub ): \WC_Subscription {
+		$parent = $sub->get_parent();
+		$parent->set_status( 'pending' );
+		$parent->set_date_paid( null );
+		$parent->save();
+		$sub = wcs_get_subscription( $sub->get_id() );
+		$sub->set_status( 'pending' );
+		$sub->save();
+		return wcs_get_subscription( $sub->get_id() );
+	}
+
+	/**
+	 * 母單付款完成
+	 *
+	 * @param \WC_Subscription $sub 訂閱
+	 */
+	private function pay( \WC_Subscription $sub ): \WC_Subscription {
+		wc_get_order( $sub->get_parent_id() )->payment_complete( 'x' );
+		return wcs_get_subscription( $sub->get_id() );
+	}
+
+	/**
+	 * 直接讀資料庫的 meta
+	 *
+	 * @param \WC_Subscription $sub 訂閱
+	 * @param string           $key meta key
+	 *
+	 * @return string[]
+	 */
+	private function raw_meta( \WC_Subscription $sub, string $key ): array {
+		global $wpdb;
+		[ $table, $column ] = $this->meta_table();
+		return $wpdb->get_col( $wpdb->prepare( "SELECT meta_value FROM {$table} WHERE {$column} = %d AND meta_key = %s", $sub->get_id(), $key ) ); // phpcs:ignore WordPress.DB
 	}
 
 	/**
