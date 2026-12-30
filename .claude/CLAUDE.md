@@ -250,7 +250,9 @@ WCS 不允許「已取消 → 啟用中」，是好用版用 `woocommerce_can_su
 - **在 clone 上計算**，算出未來的日期才 `update_dates()`。過去的付款日不可寫進正式的訂閱，以免被排程後立刻扣款。WCS 的 `set_*_date()` 不轉型，要傳 `WC_DateTime`。
 - **算不出來就不填**：到期日已過、到期日前沒有下一期、2 小時內、金流端自行排程、沒有紀錄又無法確定。原因存 `_woomp_reactivated_without_next_payment`，編輯頁提醒到管理員填好為止；結束日期保留，不變成無限期；取消日期一定清掉，否則管理員改日期會被 WCS 擋下。
 - **更新前就取消的訂閱沒有紀錄**：經過待取消的用 WCS 自己存的 `end_date_pre_cancellation`；直接取消的，只有商品沒有到期設定、不在試用首期、不是同步扣款才推算，並在備註請管理員確認。
-- **備註只寫存檔後重新讀出的值**，和要寫入的不同就當成補回失敗。順序是先 `save()` 再核對：HPOS 下 `save()` 會再寫一次日期。
+- **備註只寫存檔後重新讀出的值**，和要寫入的不同就當成補回失敗。重讀前要先 `clear_cached_data()`：WCS 5.9.1 在 HPOS 下只寫日期時不清快取，會讀到舊值。
+- **狀態事件裡不可對傳進來的 `$subscription` 呼叫 `save()`**：WCS 5.9.1 的 `status_transition()` 等所有事件跑完才清掉轉換旗標，事件中存檔會讓整輪事件重跑（自己存就無限重跑，信件與其他外掛動作也重複）；7.2.1 一開始就清，所以只在舊版出事。日期用 `update_dates()`／`delete_date()`（只寫日期），meta 用另外 `new \WC_Subscription( $id )` 讀出的物件存，再 `$subscription->read_meta_data( true )` 同步。
+- **同一次變更只處理一次**：`handle_status_updated()` 用 `$handled` 標記，擋其他外掛存檔造成的重跑；下一次改狀態（`pre_update_status` 或其他轉換）時清除，丟例外也會解除。改這段要用 WCS 5.9.1 和 7.2.1 都跑過測試。
 - **編輯頁的過去日期**：WCS 把日期選擇器的 `minDate` 設成現在，jQuery UI 會把過去的日期顯示成今天，但送出的隱藏欄位 `{類型}_timestamp_utc` 沒變。`show_stored_past_dates()` 用隱藏欄位把顯示改回來，所有訂閱編輯頁都套用，只改顯示。
 - 只處理這一次轉換的那一筆，不掃描、不批次補其他訂閱。測試見 `SubscriptionReactivationDatesTest`（需要真的 WCS）。
 

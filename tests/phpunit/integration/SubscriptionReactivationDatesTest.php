@@ -205,6 +205,7 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 
 		// 管理員自己填好日期後就不再提醒
 		$sub->update_dates( [ 'end' => 0, 'next_payment' => $this->utc( '+5 days' ) ] );
+		$sub->save(); // 和 WCS 的編輯頁一樣，改完日期會再存一次
 		$this->assertSame( '', $this->edit_screen_notice( $sub ) );
 	}
 
@@ -447,8 +448,10 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 
 		$this->reactivate( $sub );
 
-		$notices = get_transient( '_wcs_admin_notices_' . get_current_user_id() );
-		$this->assertStringContainsString( "#{$sub->get_id()}：", $notices['error'][0]['message'] ?? '' );
+		// WCS 7.2.0 起依使用者分開存，每則是陣列；更早的版本全站共用，每則是字串
+		$notices = get_transient( '_wcs_admin_notices_' . get_current_user_id() ) ?: get_transient( '_wcs_admin_notices' );
+		$notice  = $notices['error'][0] ?? '';
+		$this->assertStringContainsString( "#{$sub->get_id()}：", $notice['message'] ?? $notice );
 	}
 
 	/**
@@ -489,6 +492,250 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 		ReactivationSchedule::show_stored_past_dates();
 		$this->assertStringContainsString( '_timestamp_utc', implode( '', wp_scripts()->get_data( $handle, 'after' ) ) );
 		wp_deregister_script( $handle );
+	}
+
+	/**
+	 * 一次恢復只觸發一輪狀態事件（WCS 5.9.1 在事件中存訂閱會讓整個事件重跑）：
+	 * 備註只有一則，其他外掛在事件裡寄的信也只有一封
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_恢復只觸發一次事件_備註與信件不重複( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$sub    = $this->cancel( $this->create_subscription( '-20 days', [ 'next_payment' => $this->utc( '+10 days' ) ] ) );
+		$events = $this->record_events();
+		$mails  = 0;
+		add_filter(
+			'pre_wp_mail',
+			static function () use ( &$mails ) {
+				++$mails;
+				return true;
+			}
+		);
+		foreach ( [ 'woocommerce_subscription_status_active', 'woocommerce_subscription_status_updated' ] as $hook ) {
+			add_action( $hook, static fn() => wp_mail( 'customer@example.com', $hook, '' ), 20 );
+		}
+
+		$sub = $this->reactivate( $sub );
+
+		$this->assertSame( [ 'cancelled>active' ], $events->getArrayCopy() );
+		$this->assertSame( 2, $mails, '兩個事件各寄一封' );
+		$this->assertSame( 1, substr_count( $this->notes( $sub ), '日期調整' ) );
+		$this->assertSame( 1, substr_count( $this->notes( $sub ), 'Status changed from Cancelled to Active' ) );
+	}
+
+	/**
+	 * 算不出付款日（要另外記原因）時，也只觸發一輪
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_算不出付款日_也只觸發一次事件( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$sub    = $this->cancel( $this->create_subscription( '-60 days', [ 'end' => $this->utc( '-1 day' ) ] ) );
+		$events = $this->record_events();
+
+		$sub = $this->reactivate( $sub );
+
+		$this->assertSame( [ 'cancelled>active' ], $events->getArrayCopy() );
+		$this->assertSame( 1, substr_count( $this->notes( $sub ), '日期調整' ) );
+		$this->assertStringContainsString( '沒有下次付款日', $this->edit_screen_notice( $sub ) );
+	}
+
+	/**
+	 * 其他外掛在同一個事件裡存訂閱，造成事件重跑：仍只補一次日期、寫一則備註
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_其他外掛在事件裡存檔_仍只處理一次( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$sub   = $this->cancel( $this->create_subscription( '-20 days', [ 'next_payment' => $this->utc( '+10 days' ) ] ) );
+		$saved = [];
+		foreach ( [ 5, 20 ] as $priority ) {
+			add_action(
+				'woocommerce_subscription_status_updated',
+				static function ( $subscription ) use ( &$saved, $priority ) {
+					if ( ! isset( $saved[ $priority ] ) ) {
+						$saved[ $priority ] = true;
+						$subscription->save();
+					}
+				},
+				$priority
+			);
+		}
+		$this->record_events();
+
+		$sub = $this->reactivate( $sub );
+
+		$this->assertCount( 2, $saved, '好用版處理之前與之後各存一次' );
+		$this->assertSame( 1, substr_count( $this->notes( $sub ), '日期調整' ) );
+		$this->assertGreaterThan( time(), $sub->get_time( 'next_payment' ) );
+	}
+
+	/**
+	 * 同一個請求裡用同一個物件取消、啟用兩次：兩次都要處理
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_同一請求再恢復一次_仍會處理( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$sub    = $this->create_subscription( '-20 days', [ 'next_payment' => $this->utc( '+10 days' ), 'end' => $this->utc( '+200 days' ) ] );
+		$events = $this->record_events();
+
+		$sub->update_status( 'cancelled' );
+		$sub->update_status( 'active' );
+		$next = $this->utc( '+15 days' );
+		$end  = $this->utc( '+90 days' );
+		$sub->update_dates( [ 'next_payment' => $next, 'end' => $end ] );
+		$sub->update_status( 'cancelled' );
+		$sub->update_status( 'active' );
+
+		$this->assertSame( [ 'active>cancelled', 'cancelled>active', 'active>cancelled', 'cancelled>active' ], $events->getArrayCopy() );
+		$this->assertSame( $next, $this->raw_date( $sub, 'next_payment' ) );
+		$this->assertSame( $end, $this->raw_date( $sub, 'end' ) );
+		$this->assertSame( 2, substr_count( $this->notes( $sub ), '日期調整' ) );
+		$this->assertFalse( wcs_get_subscription( $sub->get_id() )->meta_exists( self::SNAPSHOT ), '用完就刪' );
+	}
+
+	/**
+	 * 計算日期時丟例外：記成補回失敗，仍清掉取消日期讓管理員自己改；下一次恢復正常
+	 *
+	 * @dataProvider throwables
+	 *
+	 * @param bool   $hpos  是否啟用 HPOS
+	 * @param string $class 例外類別
+	 */
+	public function test_計算日期丟例外_下一次仍正常( bool $hpos, string $class ): void {
+		$this->use_hpos( $hpos );
+		$next  = $this->utc( '+10 days' );
+		$sub   = $this->cancel( $this->create_subscription( '-20 days', [ 'next_payment' => $next ] ) );
+		$throw = static function () use ( $class ) {
+			throw new $class( '測試用例外' );
+		};
+		$events = $this->record_events();
+		// WCS 存檔前自己也會呼叫這個 filter，等事件開始才掛上，只讓好用版的處理丟例外
+		$arm = static fn() => add_filter( 'woocommerce_subscription_activation_next_payment_date_threshold', $throw, 10, 0 );
+		add_action( 'woocommerce_subscription_status_active', $arm );
+
+		$sub = $this->reactivate( $sub );
+
+		$this->assertSame( [ 'cancelled>active' ], $events->getArrayCopy() );
+		$this->assertSame( 0, $sub->get_date( 'cancelled' ) );
+		$this->assertStringContainsString( '沒有全部補回成功', $this->notes( $sub ) );
+
+		remove_action( 'woocommerce_subscription_status_active', $arm );
+		remove_filter( 'woocommerce_subscription_activation_next_payment_date_threshold', $throw, 10 );
+		$sub->update_dates( [ 'end' => 0, 'next_payment' => $next ] );
+		$sub->save();
+
+		$sub = $this->reactivate( $this->cancel( $sub ) );
+
+		$this->assertSame( $next, $sub->get_date( 'next_payment' ) );
+		$this->assertSame( '', $this->edit_screen_notice( $sub ) );
+	}
+
+	/**
+	 * 寫備註時丟例外（日期已補回）：不會卡住，處理標記有解除，同一次變更重跑時可再處理，下一次也正常
+	 *
+	 * @dataProvider throwables
+	 *
+	 * @param bool   $hpos  是否啟用 HPOS
+	 * @param string $class 例外類別
+	 */
+	public function test_寫備註丟例外_下一次仍正常( bool $hpos, string $class ): void {
+		$this->use_hpos( $hpos );
+		$next   = $this->utc( '+10 days' );
+		$sub    = $this->cancel( $this->create_subscription( '-20 days', [ 'next_payment' => $next ] ) );
+		$events = $this->record_events();
+		$thrown = false;
+		add_action(
+			'woocommerce_order_note_added',
+			static function ( $note_id ) use ( &$thrown, $class ) {
+				if ( ! $thrown && str_contains( get_comment( $note_id )->comment_content, '日期調整' ) ) {
+					$thrown = true;
+					throw new $class( '測試用例外' );
+				}
+			}
+		);
+
+		try {
+			$sub->update_status( 'active' );
+		} catch ( \Throwable $e ) {
+			$this->assertSame( '測試用例外', $e->getMessage() );
+		}
+		$this->assertTrue( $thrown );
+		$this->assertCount( 1, $events );
+		$handled = new \ReflectionProperty( ReactivationSchedule::class, 'handled' );
+		$handled->setAccessible( true );
+		$this->assertArrayNotHasKey( $sub->get_id(), $handled->getValue(), '出錯要解除標記' );
+		$this->assertSame( $next, $this->raw_date( $sub, 'next_payment' ) );
+
+		$sub = $this->reactivate( $this->cancel( wcs_get_subscription( $sub->get_id() ) ) );
+
+		$this->assertSame( $next, $sub->get_date( 'next_payment' ) );
+		$this->assertSame( [ 'cancelled>active', 'active>cancelled', 'cancelled>active' ], $events->getArrayCopy() );
+		$this->assertSame( 2, substr_count( $this->notes( $sub ), '日期調整' ) );
+	}
+
+	/**
+	 * HPOS 模式 × 例外類別（WCS 只攔 Exception，不攔 Error）
+	 *
+	 * @return array<string, array{0: bool, 1: string}>
+	 */
+	public function throwables(): array {
+		return [
+			'HPOS 關 Exception' => [ false, \Exception::class ],
+			'HPOS 關 Error'     => [ false, \Error::class ],
+			'HPOS 開 Exception' => [ true, \Exception::class ],
+			'HPOS 開 Error'     => [ true, \Error::class ],
+		];
+	}
+
+	/**
+	 * 其他狀態轉換、排程續訂與付款：每次都只觸發一輪
+	 *
+	 * @dataProvider hpos_modes
+	 *
+	 * @param bool $hpos 是否啟用 HPOS
+	 */
+	public function test_其他狀態轉換_每次只觸發一次( bool $hpos ): void {
+		$this->use_hpos( $hpos );
+		$sub    = $this->create_subscription( '-20 days', [ 'next_payment' => $this->utc( '+10 days' ) ] );
+		$id     = $sub->get_id();
+		$events = $this->record_events();
+
+		foreach ( [ 'on-hold', 'active', 'pending-cancel', 'active', 'pending-cancel', 'cancelled', 'active' ] as $status ) {
+			wcs_get_subscription( $id )->update_status( $status );
+		}
+		// 排程到期扣款 → 保留中 → 續訂單付款完成 → 啟用中
+		do_action( self::PAYMENT_HOOK, $id );
+		$renewals = wcs_get_subscription( $id )->get_related_orders( 'all', 'renewal' );
+		$this->assertCount( 1, $renewals );
+		reset( $renewals )->payment_complete();
+		do_action( self::EXPIRE_HOOK, $id );
+
+		$this->assertSame(
+			[
+				'active>on-hold',
+				'on-hold>active',
+				'active>pending-cancel',
+				'pending-cancel>active',
+				'active>pending-cancel',
+				'pending-cancel>cancelled',
+				'cancelled>active',
+				'active>on-hold',
+				'on-hold>active',
+				'active>expired',
+			],
+			$events->getArrayCopy()
+		);
 	}
 
 	/**
@@ -677,6 +924,27 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 	}
 
 	/**
+	 * 記錄狀態變更事件；重複太多次就中斷，不讓測試卡住
+	 *
+	 * @return \ArrayObject<int, string>
+	 */
+	private function record_events(): \ArrayObject {
+		$events = new \ArrayObject();
+		add_action(
+			'woocommerce_subscription_status_updated',
+			static function ( $subscription, $to, $from ) use ( $events ) {
+				$events->append( "{$from}>{$to}" );
+				if ( count( $events ) > 15 ) {
+					throw new \Error( '狀態事件重複觸發，已中斷：' . implode( ' ', $events->getArrayCopy() ) );
+				}
+			},
+			1,
+			3
+		);
+		return $events;
+	}
+
+	/**
 	 * 訂閱備註合併成一段文字
 	 *
 	 * @param \WC_Subscription $sub 訂閱
@@ -695,6 +963,9 @@ final class SubscriptionReactivationDatesTest extends WP_UnitTestCase {
 		set_current_screen( $this->hpos ? 'woocommerce_page_wc-orders--shop_subscription' : 'shop_subscription' );
 		ob_start();
 		ReactivationSchedule::render_edit_screen_notice();
-		return (string) ob_get_clean();
+		$html = (string) ob_get_clean();
+		unset( $_GET['post'], $_GET['id'] );
+		set_current_screen( 'front' );
+		return $html;
 	}
 }

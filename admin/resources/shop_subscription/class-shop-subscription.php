@@ -54,11 +54,7 @@ final class ShopSubscription {
 	 * @param string           $old_status 舊狀態.
 	 */
 	public static function remove_cancelled_timestamp_when_reactive( \WC_Subscription $subscription, string $new_status, string $old_status ): void {
-
-		if ('cancelled' !== $old_status || 'active' !== $new_status) {
-			return;
-		}
-		ReactivationSchedule::restore( $subscription );
+		ReactivationSchedule::handle_status_updated( $subscription, $new_status, $old_status );
 	}
 
 

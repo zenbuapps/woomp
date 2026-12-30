@@ -31,6 +31,16 @@ final class ReactivationSchedule {
 	private const MIN_LEAD = 2 * HOUR_IN_SECONDS;
 
 	/**
+	 * 這次狀態變更已經處理過的訂閱：訂閱 ID => true
+	 *
+	 * WCS 5.9.1 要等狀態事件全部跑完才清掉「狀態變更中」的旗標，事件裡任何人對同一個物件 save()，
+	 * 整個事件就會重跑一次。下一次真的改狀態時才清掉，所以同一個請求裡再恢復一次仍會處理。
+	 *
+	 * @var array<int, bool>
+	 */
+	private static array $handled = [];
+
+	/**
 	 * 註冊 hook
 	 */
 	public static function init(): void {
@@ -50,6 +60,9 @@ final class ReactivationSchedule {
 	 * @param \WC_Subscription $subscription 訂閱物件.
 	 */
 	public static function remember_dates( $old_status, $new_status, $subscription ): void {
+		// 新的一次狀態變更開始
+		unset( self::$handled[ $subscription->get_id() ] );
+
 		if ( ! \in_array( $new_status, [ 'cancelled', 'pending-cancel' ], true ) || ! \in_array( $old_status, [ 'active', 'on-hold', 'pending' ], true ) ) {
 			return;
 		}
@@ -59,7 +72,38 @@ final class ReactivationSchedule {
 	}
 
 	/**
+	 * 狀態變更後：已取消 → 啟用中才補日期，同一次變更只處理一次
+	 *
+	 * @param \WC_Subscription $subscription 訂閱物件.
+	 * @param string           $new_status   新狀態.
+	 * @param string           $old_status   舊狀態.
+	 */
+	public static function handle_status_updated( \WC_Subscription $subscription, string $new_status, string $old_status ): void {
+		$id = $subscription->get_id();
+		if ( 'cancelled' !== $old_status || 'active' !== $new_status ) {
+			// 沒經過 update_status()（例如 set_status() 再 save()）的變更不會觸發 pre_update_status，在這裡清
+			unset( self::$handled[ $id ] );
+			return;
+		}
+		if ( isset( self::$handled[ $id ] ) ) {
+			return;
+		}
+
+		self::$handled[ $id ] = true;
+		try {
+			self::restore( $subscription );
+		} catch ( \Throwable $e ) {
+			unset( self::$handled[ $id ] );
+			\wc_get_logger()->error( "訂閱 #{$id} 改回啟用中，補回日期時發生錯誤：{$e->getMessage()}", [ 'source' => 'woomp-subscription' ] );
+			throw $e;
+		}
+	}
+
+	/**
 	 * 改回啟用中後補回日期
+	 *
+	 * 此時狀態事件還在跑，不可對 $subscription 呼叫 save()，否則 WCS 5.9.1 會讓整個事件重跑（其他外掛的動作、
+	 * 信件都會重複）。日期用 update_dates()／delete_date()（只寫日期），meta 用另外讀出來的物件存。
 	 *
 	 * @param \WC_Subscription $subscription 剛從已取消改為啟用中的訂閱.
 	 */
@@ -78,7 +122,7 @@ final class ReactivationSchedule {
 				$dates['next_payment'] = self::get_next_payment( $subscription, $dates, $reason );
 				// 一次寫入：下次付款日已確定在未來才寫，過去的日期不會進到排程
 				$subscription->update_dates( [ 'cancelled' => 0 ] + $dates );
-			} catch ( \Exception $e ) {
+			} catch ( \Throwable $e ) {
 				$reason = 'invalid';
 				\wc_get_logger()->error( "訂閱 #{$subscription->get_id()} 改回啟用中，日期補回失敗：{$e->getMessage()}", [ 'source' => 'woomp-subscription' ] );
 			}
@@ -89,22 +133,25 @@ final class ReactivationSchedule {
 			$subscription->delete_date( 'cancelled' );
 		}
 
-		$subscription->delete_meta_data( self::SNAPSHOT_META );
-		$subscription->save();
-
-		// 存檔後重新讀取，確認日期真的存進去了；沒存成功的不可當成已補回
+		// 重新讀取，確認日期真的存進去了；沒存成功的不可當成已補回。
+		// 先清快取：WCS 5.9.1 在 HPOS 下只寫日期時不會清（7.2.1 才會），可能讀到舊值。
+		// 傳統訂單表或舊版 WC 沒有這個方法，WC_Data_Store 會直接略過。
+		$subscription->get_data_store()->clear_cached_data( [ $subscription->get_id() ] );
 		$stored = new \WC_Subscription( $subscription->get_id() );
 		if ( null !== $dates && 'invalid' !== $reason && self::read_dates( $stored ) != $dates ) { // phpcs:ignore Universal.Operators.StrictComparisons.LooseNotEqual -- 沒有日期時可能是 0 或空字串
 			$reason = 'invalid';
 			\wc_get_logger()->error( "訂閱 #{$subscription->get_id()} 改回啟用中，日期沒有存成功", [ 'source' => 'woomp-subscription' ] );
 		}
 
+		$stored->delete_meta_data( self::SNAPSHOT_META );
 		if ( '' === $reason ) {
-			$subscription->delete_meta_data( self::MISSING_META );
+			$stored->delete_meta_data( self::MISSING_META );
 		} else {
-			$subscription->update_meta_data( self::MISSING_META, $reason );
+			$stored->update_meta_data( self::MISSING_META, $reason );
 		}
-		$subscription->save();
+		$stored->save();
+		// 讓呼叫端手上的物件也拿到最新的 meta，之後用同一個物件再取消時才會正確寫入新紀錄
+		$subscription->read_meta_data( true );
 
 		$note = \__( '訂閱從已取消改回啟用中，日期調整：', 'woomp' );
 		// 備註只寫重新讀出來的值
