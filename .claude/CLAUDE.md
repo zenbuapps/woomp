@@ -185,6 +185,17 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 - **自訂編號不可改成固定值**：多個網站會共用同一個 ezPay 商店，固定編號會互撞，查回別站的發票。格式維持 `{前綴}{訂單ID}_{時間}`；超過 20 字時改用 36 進位時間並縮短前綴，不可從尾端截斷。
 - 測試見 `EzpayInvoiceDuplicateTest`；兩個真實行程同時開立用 `wp eval-file tests/standalone/ezpay-invoice-concurrency.php`（只在測試站跑）。
 
+### 綠界、PayNow 電子發票不重複開立
+
+自動、手動、批次、背景開立都走 `Woomp_Invoice_Issuer::issue()`（`includes/class-woomp-invoice-issuer.php`），流程與 ezPay 相同：每張訂單一把鎖（共用 `InvoiceLock`）、拿到鎖後直接讀資料庫、送出前先存紀錄（`_woomp_{ecpay|paynow}_invoice_attempts`）、沒有明確結果就查詢，查不出來標 `unknown` 並停止，由訂單動作 `woomp_{ecpay|paynow}_confirm_reissue` 解除。作廢共用同一把鎖。各家只實作組資料、送出、查詢：
+
+- **綠界**（`EcpayInvoiceIssuer`）：用 `Query/Issue` 查 `RelateNumber`，要比對編號與金額，`IIS_Invalid_Status=1` 是已作廢，`1000002` 才是確定沒有。同一編號重複送會回 `5070357` 且不會多開，所以確定沒有開立時**沿用同一個編號**重送，不必等待。以上與「錯誤回應是 HTTP 500 加上 `RtnCode`」都在測試平台實測過。
+- **綠界一律用 `ECPay_Woo_EcpayInvoice`**，不可直接用 SDK 的 `EcpayInvoice`：SDK 的 curl 沒有逾時，等待超過鎖的有效時間就會重複開立。
+- **PayNow**（`Paynow_Einvoice_Issuer`）：自訂編號固定是訂單編號（`get_order_number()`，不是訂單 ID）。官方手冊 V1.5 沒寫重複編號的行為，所以一律查詢：`Check_invoiceOrder` 找號碼 → `Invoice_Info` 確認有效且金額相符才補記；`Invoice_PatchData_Check` 回 `S_` 且送出超過 180 秒才算沒有開立。沒有測試帳號，尚未對真正的 PayNow 實測。
+- 有效發票的判斷：綠界看號碼非空且狀態不是 `0`；PayNow 看 `_paynow_ei_issued` 為 `yes`，或有號碼且狀態不是 `no`。
+- PayNow 批次逐筆開立，跳過已開立的並在通知列出；連續 3 張結果不明就停止。
+- 測試見 `InvoiceDuplicateTest`（假平台 `tests/phpunit/support/FakeInvoicePlatform.php`）；真實行程並行用 `wp eval-file tests/standalone/invoice-concurrency.php`（只在測試站跑）。
+
 ### PayNow 電子發票不送買家地址
 
 外掛不寄紙本發票，`Paynow_Einvoice::get_buyer_addr()` 預設回傳空字串（issue #150；以前送 `BRING` + 帳單地址，只是讓 PayNow 多存一份個資）。需要時用 `paynow_ei_send_buyer_address` filter 回 true 恢復。每列明細送出前經 `paynow_ei_invoice_data` filter（`$data, $order, $order_item`，值不含 `'` 前綴）；PayNow 的 csvStr **依位置解析**，`format_invoice_row()` 固定 17 欄的順序，filter 移除的欄位送空值、多加的忽略，逗號／換行換成空白。測試見 `PaynowEinvoiceBuyerDataTest`（攔 `pre_http_request` 解 csvStr）。

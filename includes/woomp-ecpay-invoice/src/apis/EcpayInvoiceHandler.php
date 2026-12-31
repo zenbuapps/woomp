@@ -2,29 +2,99 @@
 
 namespace WOOMPECPAYINVOICE\APIs;
 
-use WOOMPECPAYINVOICE\APIs\EcpayInvoiceFiels;
-
 defined( 'ABSPATH' ) || exit;
 
 class EcpayInvoiceHandler {
 
 
 	/**
+	 * 最近一次開立是否被擋下（已有發票、正在處理、結果不明）
+	 *
+	 * @var bool
+	 */
+	private $issue_blocked = false;
+
+	/**
+	 * 防重複開立
+	 *
+	 * @var EcpayInvoiceIssuer
+	 */
+	private $issuer;
+
+	/**
+	 * Construct
+	 */
+	public function __construct() {
+		$this->issuer = new EcpayInvoiceIssuer( $this );
+	}
+
+	/**
+	 * 防重複開立的處理器
+	 *
+	 * @return EcpayInvoiceIssuer
+	 */
+	public function get_issuer(): EcpayInvoiceIssuer {
+		return $this->issuer;
+	}
+
+	/**
 	 * 開立發票
+	 *
+	 * 自動、手動、背景開立都走這裡，重複開立的保護見 Woomp_Invoice_Issuer。
+	 *
+	 * @param int $order_id 訂單 ID.
+	 * @return string|\WP_Error|null 結果訊息
 	 */
 	public function generate_invoice( $order_id ) {
+		$result              = $this->issuer->issue( (int) $order_id );
+		$this->issue_blocked = in_array( $result['result'], [ 'exists', 'busy', 'unknown', 'error' ], true );
 
-		$order       = \wc_get_order( $order_id );
-		$order_total = $order->get_total();
-		$order_info  = $order->get_address();
-
-		if ( '0' === $order_total ) {
-			return;
+		if ( 'skipped' === $result['result'] ) {
+			return null;
 		}
+		return 'failed' === $result['result'] && $this->issuer->get_data_error() ? $this->issuer->get_data_error() : $result['message'];
+	}
+
+	/**
+	 * 最近一次開立是否被擋下
+	 *
+	 * @return bool
+	 */
+	public function is_issue_blocked(): bool {
+		return $this->issue_blocked;
+	}
+
+	/**
+	 * 建立綠界請求，並填入商店代號與金鑰
+	 *
+	 * @param string $method  SDK 的動作名稱.
+	 * @param string $url_key get_api_key() 裡的網址 key.
+	 * @return ECPay_Woo_EcpayInvoice
+	 */
+	public function create_request( string $method, string $url_key ): ECPay_Woo_EcpayInvoice {
+		$api_key                 = $this->get_api_key();
+		$request                 = new ECPay_Woo_EcpayInvoice();
+		$request->Invoice_Method = $method;
+		$request->Invoice_Url    = $api_key[ $url_key ];
+		$request->MerchantID     = $api_key['merchant_id'];
+		$request->HashKey        = $api_key['hashkey'];
+		$request->HashIV         = $api_key['hashiv'];
+		return $request;
+	}
+
+	/**
+	 * 組合開立發票的請求
+	 *
+	 * @param \WC_Order $order         訂單.
+	 * @param string    $relate_number 自訂編號.
+	 * @return ECPay_Woo_EcpayInvoice
+	 */
+	public function build_issue_request( \WC_Order $order, string $relate_number ): ECPay_Woo_EcpayInvoice {
+		$order_id   = $order->get_id();
+		$order_info = $order->get_address();
 
 		// 訂購人資料.
 		$customerName = $order_info['last_name'] . $order_info['first_name'];
-		$orderEmail   = $order_info['email'];
 		$orderPhone   = preg_replace( '/[^0-9]/', '', str_replace( '+886', '0', $order_info['phone'] ) ); // 清成純數字，避免海外號碼的 + 破壞 CheckMacValue
 		$orderAddress = $order_info['country'] . $order_info['state'] . $order_info['city'] . $order_info['address_1'] . $order_info['address_2'];
 
@@ -33,175 +103,87 @@ class EcpayInvoiceHandler {
 
 		$donation = ( $invoiceType == 'donate' ) ? 1 : 0; // 捐贈
 		$donation = ( empty( $customerIdentifier ) ) ? $donation : 0; // 如果有寫統一發票號碼則無法捐贈
-		$print    = 0;
 
 		$loveCode    = EcpayInvoiceFields::get_meta( $order_id, 'donate' ); // 捐贈碼
 		$carruerType = EcpayInvoiceFields::get_meta( $order_id, 'individual' ); // 載具
 		$carruerType = ( $carruerType == 0 ) ? '' : $carruerType;
 
-		// 有打統一編號 強制列印發票
+		// 有統一編號 則取得公司名稱
 		if ( ! empty( $customerIdentifier ) ) {
-
-			$print = 0;
-
-			// // 有統一編號 則取得公司名稱
 			$sCompany_Name = EcpayInvoiceFields::get_meta( $order_id, 'company_name' ); // 公司名稱
 			$customerName  = ( ! empty( $sCompany_Name ) ) ? $sCompany_Name : $customerName;
 		}
 
-		// 無載具 強制列印
-		if ( empty( $carruerType ) ) {
-			$print = 1;
-		}
-
-		// 有捐贈項目 不允許列印
-		if ( $donation == 1 ) {
-			$print = 0;
-		}
+		// 無載具 強制列印；有捐贈項目 不允許列印
+		$print = ( empty( $carruerType ) && 1 !== $donation ) ? 1 : 0;
 
 		$carruerNum = '';
 		if ( 2 === $carruerType || 3 === $carruerType ) {
 			$carruerNum = EcpayInvoiceFields::get_meta( $order_id, 'carrier' ); // 載具編號
 		}
 
-		// 付款成功次數 第一次付款或沒有此欄位則設定為空值
-		$totalSuccessTimes = '';
-		if ( isset( $order_info['_total_success_times'][0] ) ) {
-			$totalSuccessTimes = ( $orderInfo['_total_success_times'][0] == '' ) ? '' : $orderInfo['_total_success_times'][0];
-		}
+		// 組合發票明細（明細加總必須等於 SalesAmount）
+		$invoice_items = $this->build_invoice_items( $order );
 
-		$invoiceRemark = '';
-
-		// 無載具 強制列印
-		if ( empty( $carruerType ) ) {
-
-			$print = 1;
-		}
-
-		// 有捐贈項目 不允許列印
-		if ( $donation == 1 ) {
-
-			$print = 0;
-		}
-
-		try {
-
-			// 1.載入SDK程式
-			$ecpay_invoice = new \EcpayInvoice();
-
-			// 2.寫入基本介接參數
-			$ecpay_invoice->Invoice_Method = 'INVOICE';
-			$ecpay_invoice->Invoice_Url    = $this->get_api_key()['request_url_issue'];
-			$ecpay_invoice->MerchantID     = $this->get_api_key()['merchant_id'];
-			$ecpay_invoice->HashKey        = $this->get_api_key()['hashkey'];
-			$ecpay_invoice->HashIV         = $this->get_api_key()['hashiv'];
-
-			// 組合發票明細（明細加總必須等於 SalesAmount）
-			$invoice_items                = $this->build_invoice_items( $order );
-			$ecpay_invoice->Send['Items'] = $invoice_items['items'];
-
-			// 自訂編號必須唯一：時間(秒) + 訂單編號 + 亂數，避免同一秒批次開立時撞號。
-			$relateNumber = date( 'YmdHis' ) . $order_id . wp_rand( 10, 99 );
-
-			$ecpay_invoice->Send['RelateNumber']       = get_option( 'wc_woomp_ecpay_invoice_order_prefix' ) . $relateNumber;
-			$ecpay_invoice->Send['CustomerID']         = '';
-			$ecpay_invoice->Send['CustomerIdentifier'] = $customerIdentifier;
-			$ecpay_invoice->Send['CustomerName']       = $customerName;
-			$ecpay_invoice->Send['CustomerAddr']       = $orderAddress;
-			$ecpay_invoice->Send['CustomerPhone']      = $orderPhone;
-			$ecpay_invoice->Send['CustomerEmail']      = $orderEmail;
-			$ecpay_invoice->Send['ClearanceMark']      = '';
-			$ecpay_invoice->Send['Print']              = $print;
-			$ecpay_invoice->Send['Donation']           = $donation;
-			$ecpay_invoice->Send['LoveCode']           = $loveCode;
-			$ecpay_invoice->Send['CarruerType']        = $carruerType;
-			$ecpay_invoice->Send['CarruerNum']         = $carruerNum;
-			$ecpay_invoice->Send['TaxType']            = 1;
-			$ecpay_invoice->Send['SalesAmount']        = round( (float) $invoice_items['sales_amount'] );
-			$ecpay_invoice->Send['InvoiceRemark']      = $invoiceRemark;
-			$ecpay_invoice->Send['InvType']            = '07';
-			$ecpay_invoice->Send['vat']                = '';
-
-			// 紀錄 log
-			$log = new \WC_Logger();
-			ob_start();
-			var_dump($ecpay_invoice->Send);
-			$msg = ob_get_clean();
-			$log->info(
-				'送給綠界前的資料: ' . $msg,
-				[
-					'source' => 'woomp-ecpay-invoice',
-				]
-				);
-
-			// 4.送出
-
-			$result = $ecpay_invoice->Check_Out();
-
-			if ( is_string( $result ) ) {
-				$return_info = [];
-				parse_str( $result, $return_info );
-			} else {
-				$return_info = $result;
-			}
-
-			// 紀錄 log
-			$log = new \WC_Logger();
-			ob_start();
-			var_dump( $return_info );
-			$msg = ob_get_clean();
-			$log->info(
-				'綠界回傳的資料: ' . $msg,
-				[
-					'source' => 'woomp-ecpay-invoice',
-				]
-				);
-
-			// 於備註區寫入發票資訊
-			$invoice_date    = $return_info['InvoiceDate'] ?? '';
-			$invoice_number  = $return_info['InvoiceNumber'] ?? '';
-			$invoice_message = match (\is_string( $return_info )) {
-				true => $return_info,
-				default => $return_info['RtnMsg'] ?? array_keys( $return_info )[0],
-			};
-
-			$invocie_result = ( $invoice_date ) ? __( '<b>Invoice issue result</b>', 'woomp' ) : __( '<b>Invoice issue faild</b>', 'woomp' );
-
-			$invocie_time   = ( $invoice_date ) ? __( '<br>Generate Time: ', 'woomp' ) . $invoice_date : '';
-			$invocie_number = ( $invoice_date ) ? __( '<br>Invoice Number: ', 'woomp' ) . $invoice_number : '';
-			$invoice_msg    = __( '<br>Invoice Message: ', 'woomp' ) . $invoice_message;
-
-			$order->add_order_note( $invocie_result . $invocie_time . $invocie_number . $invoice_msg );
-
-			// 寫入發票回傳資訊
-			if ( isset( $return_info['RtnCode'] ) && $return_info['RtnCode'] == 1 ) {
-
-				// 異動已經開立發票的狀態 1.已經開立 0.尚未開立
-				$order->update_meta_data( '_ecpay_invoice_status', 1 );
-				// 寫入發票號碼
-				$order->update_meta_data( '_ecpay_invoice_number', $return_info['InvoiceNumber'] );
-				$order->save();
-			}
-
-			return $invoice_message;
-			// return __('Generate Ecpay invoice issue finish!', 'woomp');
-		} catch ( \Exception $e ) {
-			// 例外錯誤處理.
-			return new \WP_Error( 'error', $e->getMessage() );
-		}
+		$request                             = $this->create_request( 'INVOICE', 'request_url_issue' );
+		$request->Send['Items']              = $invoice_items['items'];
+		$request->Send['RelateNumber']       = $relate_number;
+		$request->Send['CustomerID']         = '';
+		$request->Send['CustomerIdentifier'] = $customerIdentifier;
+		$request->Send['CustomerName']       = $customerName;
+		$request->Send['CustomerAddr']       = $orderAddress;
+		$request->Send['CustomerPhone']      = $orderPhone;
+		$request->Send['CustomerEmail']      = $order_info['email'];
+		$request->Send['ClearanceMark']      = '';
+		$request->Send['Print']              = $print;
+		$request->Send['Donation']           = $donation;
+		$request->Send['LoveCode']           = $loveCode;
+		$request->Send['CarruerType']        = $carruerType;
+		$request->Send['CarruerNum']         = $carruerNum;
+		$request->Send['TaxType']            = 1;
+		$request->Send['SalesAmount']        = round( (float) $invoice_items['sales_amount'] );
+		$request->Send['InvoiceRemark']      = '';
+		$request->Send['InvType']            = '07';
+		$request->Send['vat']                = '';
+		return $request;
 	}
 
 	/**
 	 * 作廢發票
+	 *
+	 * 和開立共用同一把鎖：舊的作廢請求晚到時，才不會清掉剛重開的發票號碼。
+	 *
+	 * @param int $order_id 訂單 ID.
+	 * @return string 結果訊息
 	 */
 	public function invalid_invoice( $order_id ) {
-
-		global $woocommerce;
-
-		$order        = \wc_get_order( $order_id );
+		$order = \wc_get_order( $order_id );
 		if ( ! $order ) {
 			return __( 'Invalid order', 'woomp' );
 		}
+
+		// 資料庫無法鎖定時照舊作廢，重複作廢綠界會自己擋下。
+		$lock = $this->issuer->get_lock( (int) $order_id );
+		if ( ! $lock->acquire() && ! $lock->has_failed() ) {
+			return EcpayInvoiceIssuer::get_busy_message();
+		}
+
+		try {
+			$order->read_meta_data( true );
+			return $this->void_invoice( $order );
+		} finally {
+			$lock->release();
+		}
+	}
+
+	/**
+	 * 作廢發票（呼叫前必須已取得這張訂單的鎖）
+	 *
+	 * @param \WC_Order $order 訂單.
+	 * @return string
+	 */
+	private function void_invoice( $order ) {
+		$order_id = $order->get_id();
 		$orderStatus  = $order->get_status();
 		$orderInfo    = [];
 		$relateNumber = date( 'YmdHis' ) . $order_id . wp_rand( 10, 99 );
@@ -221,9 +203,9 @@ class EcpayInvoiceHandler {
 			$invoice_number        = $order->get_meta( $_ecpay_invoice_number );
 
 			// 呼叫SDK 作廢發票
+			$msg    = '';
+			$result = '';
 			try {
-
-				$msg = '';
 
 				$ecpayInvoice = new ECPay_Woo_EcpayInvoice();
 
@@ -254,8 +236,8 @@ class EcpayInvoiceHandler {
 			}
 
 			// 於備註區寫入發票資訊
-			$invoice_number  = $return_info['InvoiceNumber'];
-			$invoice_message = $return_info['RtnMsg'];
+			$invoice_number  = $return_info['InvoiceNumber'] ?? $invoice_number;
+			$invoice_message = $return_info['RtnMsg'] ?? ( '沒有收到綠界的作廢結果，請稍後再作廢一次。' . $msg );
 			$invoiceNote     = __( '<b>Ecpay invalid invoice result</b>', 'woomp' ) . __( '<br>Invoice Number: ', 'woomp' ) . $invoice_number . __( '<br>Invoice Message: ', 'woomp' ) . $invoice_message;
 			$order->add_order_note( $invoiceNote );
 
@@ -374,18 +356,20 @@ class EcpayInvoiceHandler {
 	/**
 	 * 取得 API 資料
 	 */
-	private function get_api_key() {
+	public function get_api_key() {
 		$api_data = [];
 
 		if ( wc_string_to_bool( get_option( 'wc_woomp_ecpay_invoice_testmode_enabled' ) ) ) {
 			$api_data['request_url_issue']   = 'https://einvoice-stage.ecpay.com.tw/Invoice/Issue';
 			$api_data['request_url_invalid'] = 'https://einvoice-stage.ecpay.com.tw/Invoice/IssueInvalid';
+			$api_data['request_url_query']   = 'https://einvoice-stage.ecpay.com.tw/Query/Issue';
 			$api_data['merchant_id']         = '2000132';
 			$api_data['hashkey']             = 'ejCk326UnaZWKisg';
 			$api_data['hashiv']              = 'q9jcZX8Ib9LM8wYk';
 		} else {
 			$api_data['request_url_issue']   = 'https://einvoice.ecpay.com.tw/Invoice/Issue';
 			$api_data['request_url_invalid'] = 'https://einvoice.ecpay.com.tw/Invoice/IssueInvalid';
+			$api_data['request_url_query']   = 'https://einvoice.ecpay.com.tw/Query/Issue';
 
 			if ( get_option( 'RY_WEI_ecpay_MerchantID' ) && get_option( 'RY_WEI_ecpay_HashKey' ) && get_option( 'RY_WEI_ecpay_HashIV' ) ) {
 				$api_data['merchant_id'] = get_option( 'RY_WEI_ecpay_MerchantID' );

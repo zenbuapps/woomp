@@ -447,7 +447,12 @@ final class EzpayInvoiceDuplicateTest extends WP_UnitTestCase {
 		$this->get_handler()->generate_invoice( $id );
 		$this->assertCount( 1, $this->ezpay->created );
 
+		// 沒有訂單權限的人不能執行。
 		$admin = new Admin();
+		$admin->confirm_reissue( wc_get_order( $id ) );
+		$this->assertCount( 1, $this->ezpay->created );
+
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 		$this->assertArrayHasKey( 'woomp_ezpay_confirm_reissue', $admin->add_confirm_reissue_action( [], wc_get_order( $id ) ) );
 		$admin->confirm_reissue( wc_get_order( $id ) );
 		$this->assertCount( 2, $this->ezpay->created );
@@ -466,6 +471,7 @@ final class EzpayInvoiceDuplicateTest extends WP_UnitTestCase {
 		$this->ezpay->create_mode = 'ok';
 		$this->ezpay->info_mode   = 'ok';
 
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 		( new Admin() )->confirm_reissue( wc_get_order( $id ) );
 		$this->assertCount( 1, $this->ezpay->created );
 		$this->assertSame( 'AB00000001', $this->number( $id ) );
