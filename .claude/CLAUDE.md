@@ -307,6 +307,14 @@ WCS 不允許「已取消 → 啟用中」，是好用版用 `woocommerce_can_su
 - **編輯頁的過去日期**：WCS 把日期選擇器的 `minDate` 設成現在，jQuery UI 會把過去的日期顯示成今天，但送出的隱藏欄位 `{類型}_timestamp_utc` 沒變。`show_stored_past_dates()` 用隱藏欄位把顯示改回來，所有訂閱編輯頁都套用，只改顯示。
 - 只處理這一次轉換的那一筆，不掃描、不批次補其他訂閱。測試見 `SubscriptionReactivationDatesTest`（需要真的 WCS）。
 
+### 最低 PHP 8.0，PayUni enum 分兩份
+
+`woomp.php` 宣告 `Requires PHP: 8.0`。PHP 8.0 讀到 8.1 以上的語法會整頁 500（enum 曾讓 8.0 的結帳頁、付款通知、退款、補查、續扣全掛），wp-env 用較新的 PHP 測不出來，由 `Php80CompatibilityTest` 以 PHP 8.0 規則檢查所有會打包的 PHP 檔。
+
+- `EMode`、`EUseTokenType`、`ECreditTokenType`、`EOrderStatus`：PHP 8.1 以上由 `v3/Shared/Enums/` 的檔案載入 `includes/payuni/enums-php81/` 的原生 enum（這個目錄對 PHP 8.0 是語法錯誤，不可直接 require）；PHP 8.0 用同名檔案裡繼承 `BackedEnumPolyfill` 的類別。兩邊的項目與方法必須一致，測試會比對。
+- 外掛內部一律寫 `EMode::PROD()`，不寫 `EMode::PROD`：PHP 8.0 的常數不能放物件，`EMode::PROD` 在 8.0 不存在（刻意不定義成字串，否則 `===` 永遠不成立，正式環境會被當成測試環境）。8.1 以上外部程式的 `EMode::PROD`、`->value`、`from()`、`tryFrom()` 照舊可用。
+- PUC 不會把 `Requires PHP` 交給 WordPress（`requires_php` 是 null），PHP 7.x 網站仍看得到更新；後台手動更新會被 WordPress 檢查 zip 標頭擋下，背景自動更新的路徑不檢查。
+
 ### HPOS 相容性
 
 WooCommerce 7.1 起引入高效能訂單儲存（HPOS），訂單資料改存於專屬資料表而非 `wp_postmeta`。本外掛已完整宣告並實作 HPOS 相容。

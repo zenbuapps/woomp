@@ -15,6 +15,8 @@ enum EUseTokenType:int {
 
 本專案使用 `REMEMBER_CARD (2)` 作為預設模式。
 
+> 外掛內部取用項目一律寫 `EUseTokenType::REMEMBER_CARD()`（同名方法）：PHP 8.0 沒有 enum，改用替代類別，不能寫 `EUseTokenType::REMEMBER_CARD`。
+
 ---
 
 ## 首次綁卡流程

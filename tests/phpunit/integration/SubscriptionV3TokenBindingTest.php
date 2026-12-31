@@ -101,7 +101,7 @@ final class SubscriptionV3TokenBindingTest extends WP_UnitTestCase {
 
 		$params = $this->decrypt_request_params( $request );
 		$this->assertSame(
-			\J7\Payuni\Shared\Enums\EUseTokenType::FORCE_BIND->value,
+			\J7\Payuni\Shared\Enums\EUseTokenType::FORCE_BIND()->value,
 			(int) ( $params['UseTokenType'] ?? 0 ),
 			'訂閱綁卡必須用強制約定信用卡（3），否則 PayUni 不會壓 CreditHash'
 		);
@@ -116,9 +116,9 @@ final class SubscriptionV3TokenBindingTest extends WP_UnitTestCase {
 	 * @see https://docs.payuni.com.tw/web/#/7/512
 	 */
 	public function test_use_token_type_列舉值符合官方定義(): void {
-		$this->assertSame( 1, \J7\Payuni\Shared\Enums\EUseTokenType::OPTIONAL_BIND->value, '1=約定信用卡' );
-		$this->assertSame( 2, \J7\Payuni\Shared\Enums\EUseTokenType::REMEMBER_CARD->value, '2=記憶卡號' );
-		$this->assertSame( 3, \J7\Payuni\Shared\Enums\EUseTokenType::FORCE_BIND->value, '3=強制約定信用卡' );
+		$this->assertSame( 1, \J7\Payuni\Shared\Enums\EUseTokenType::OPTIONAL_BIND()->value, '1=約定信用卡' );
+		$this->assertSame( 2, \J7\Payuni\Shared\Enums\EUseTokenType::REMEMBER_CARD()->value, '2=記憶卡號' );
+		$this->assertSame( 3, \J7\Payuni\Shared\Enums\EUseTokenType::FORCE_BIND()->value, '3=強制約定信用卡' );
 	}
 
 	/**
@@ -555,7 +555,7 @@ final class SubscriptionV3TokenBindingTest extends WP_UnitTestCase {
 		$params = $this->enqueue_and_read_checkout_params();
 
 		$this->assertSame(
-			\J7\Payuni\Shared\Enums\EUseTokenType::FORCE_BIND->value,
+			\J7\Payuni\Shared\Enums\EUseTokenType::FORCE_BIND()->value,
 			(int) ( $params['USE_TOKEN_TYPE'] ?? 0 ),
 			'換卡必須用強制約定信用卡（3），SDK token 與前端 getTradeResult 一致'
 		);
@@ -577,7 +577,7 @@ final class SubscriptionV3TokenBindingTest extends WP_UnitTestCase {
 		$params = $this->enqueue_and_read_checkout_params();
 
 		$this->assertSame(
-			\J7\Payuni\Shared\Enums\EUseTokenType::REMEMBER_CARD->value,
+			\J7\Payuni\Shared\Enums\EUseTokenType::REMEMBER_CARD()->value,
 			(int) ( $params['USE_TOKEN_TYPE'] ?? 0 ),
 			'一般結帳（無訂閱商品）維持記憶卡號（2）'
 		);
@@ -596,7 +596,7 @@ final class SubscriptionV3TokenBindingTest extends WP_UnitTestCase {
 		$params = $this->enqueue_and_read_checkout_params();
 
 		$this->assertSame(
-			\J7\Payuni\Shared\Enums\EUseTokenType::REMEMBER_CARD->value,
+			\J7\Payuni\Shared\Enums\EUseTokenType::REMEMBER_CARD()->value,
 			(int) ( $params['USE_TOKEN_TYPE'] ?? 0 ),
 			'order-pay 非換卡不可強制綁卡'
 		);

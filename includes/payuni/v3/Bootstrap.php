@@ -118,7 +118,7 @@ final class Bootstrap
 		);
 
 		// 根據環境載入對應的 SDK
-		$sdk_url = $setting->mode === EMode::PROD ? 'https://vendor.payuni.com.tw/sdk/uni-payment.js' : 'https://sandbox-vendor.payuni.com.tw/sdk/uni-payment.js';
+		$sdk_url = $setting->mode === EMode::PROD() ? 'https://vendor.payuni.com.tw/sdk/uni-payment.js' : 'https://sandbox-vendor.payuni.com.tw/sdk/uni-payment.js';
 
 		\wp_enqueue_script(
 			'uni-payment',
@@ -145,7 +145,7 @@ final class Bootstrap
 		$is_order_pay              = $is_change_payment || $is_order_pay_subscription;
 		// 購物車含訂閱商品或換卡時，Token 必須是「強制約定信用卡」(3) 才會壓 CreditHash 供後續幕後續扣；
 		// 一般結帳沿用「記憶卡號」(2)。此值必須在 token_get 之前決定，且與前端 getTradeResult({ useTokenType }) 一致。
-		$use_token_type = ( $is_order_pay || self::cart_contains_subscription() ) ? EUseTokenType::FORCE_BIND : EUseTokenType::REMEMBER_CARD;
+		$use_token_type = ( $is_order_pay || self::cart_contains_subscription() ) ? EUseTokenType::FORCE_BIND() : EUseTokenType::REMEMBER_CARD();
 		try {
 			$token = (new HttpClient())->get_sdk_token($use_token_type);
 			$sdk = SdkDTO::from($token);
@@ -160,7 +160,7 @@ final class Bootstrap
 			'uni-payment-checkout',
 			'payuni_payment_v3_checkout_params',
 			[
-				'ENV'                 => $setting->mode === EMode::PROD ? 'P' : 'S',
+				'ENV'                 => $setting->mode === EMode::PROD() ? 'P' : 'S',
 				'SDK_TOKEN'           => $sdk_token,
 				'INIT_ERROR_DETAIL'   => $sdk_error_detail,
 				'USE_INST'            => $setting->enable_installment,

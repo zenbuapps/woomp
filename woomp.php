@@ -11,6 +11,7 @@
  * License URI:       http://www.gnu.org/licenses/gpl-2.0.txt
  * Text Domain:       woomp
  * Domain Path:       /languages
+ * Requires PHP:      8.0
  * WC requires at least: 7.1
  * WC tested up to: 6.4.1
  */

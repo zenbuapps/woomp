@@ -11,7 +11,7 @@ final class SettingDTO {
     /** @var ?SettingDTO 實例 */
     private static ?self $instance = null;
     /** @var EMode 測試|正式 */
-    public EMode $mode = EMode::TEST;
+    public EMode $mode;
     /** @var bool 是否啟用 log 紀錄 */
     public bool $enable_log = true;
     /** @var bool 是否啟用 3D 驗證 */
@@ -33,6 +33,8 @@ final class SettingDTO {
     
     /** 實例化 */
     private function __construct( array $args = [] ) {
+        // PHP 8.0 的屬性預設值不能是物件，在這裡設定
+        $this->mode = EMode::TEST();
         foreach ( $args as $key => $value ) {
             if( !\property_exists( $this, $key ) ) {
                 continue;
@@ -52,7 +54,7 @@ final class SettingDTO {
             $installment_options = $gateway_settings['installment_options'] ?? [];
             
             $args = [
-                'mode'                => $is_test ? EMode::TEST : EMode::PROD,
+                'mode'                => $is_test ? EMode::TEST() : EMode::PROD(),
                 'enable_log'          => \wc_string_to_bool( \get_option( 'payuni_payment_log' ) ),
                 'enable_3d_auth'      => \wc_string_to_bool( \get_option( 'payuni_3d_auth' ) ),
                 'enable_installment'  => !empty( $installment_options ),

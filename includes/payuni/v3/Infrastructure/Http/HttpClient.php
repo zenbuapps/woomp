@@ -250,10 +250,10 @@ final class HttpClient {
             //   2（記憶卡號）僅供下次結帳帶出卡號，PayUni 不會壓可幕後扣款的 CreditHash；
             //   3（強制約定信用卡）才會壓 CreditHash，定期定額續扣必須用這個。
             // 此值必須與前端 getTradeResult({ useTokenType }) 一致，否則 PayUni 不執行綁定。
-            $encrypt_info['UseTokenType'] = ( $use_token_type ?? EUseTokenType::REMEMBER_CARD )->value;
+            $encrypt_info['UseTokenType'] = ( $use_token_type ?? EUseTokenType::REMEMBER_CARD() )->value;
             // 淨化 CreditToken：email 含非法字元（如 Gmail plus-alias 的 "+"）會被 PayUni 以 TOKEN02019（綁定Token，格式錯誤）拒絕。
             $encrypt_info['CreditToken'] = CreditTokenUtils::sanitize( (string) $raw_credit_token, (int) $current_user->ID );
-            $encrypt_info['CreditTokenType'] = ECreditTokenType::MEMBER->value;
+            $encrypt_info['CreditTokenType'] = ECreditTokenType::MEMBER()->value;
         }
 
 
