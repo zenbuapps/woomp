@@ -466,8 +466,31 @@ class CheckoutV2Test extends WP_UnitTestCase {
 
 		list( $contact, $address ) = WooMP_Checkout_V2::split_billing_fields( $billing );
 
-		$this->assertSame( [ 'billing_first_name', 'billing_country', 'billing_phone' ], array_keys( $contact ) );
-		$this->assertSame( [ 'billing_address_1', 'billing_postcode', 'billing_island' ], array_keys( $address ) );
+		$this->assertSame( [ 'billing_first_name', 'billing_country', 'billing_phone', 'billing_island' ], array_keys( $contact ), '離島勾選框不跟著收件地址隱藏（issue #214）' );
+		$this->assertSame( [ 'billing_address_1', 'billing_postcode' ], array_keys( $address ) );
+	}
+
+	/**
+	 * @testdox 已套用 issue #214 暫時處理（把 billing_island 拿掉的 filter）的網站，升級後結果相同；filter 仍可自訂
+	 */
+	public function test_address_keys_filter_still_works(): void {
+		$default    = WooMP_Checkout_V2::get_address_keys();
+		$workaround = static function ( $keys ) {
+			return array_values( array_diff( $keys, [ 'billing_island' ] ) );
+		};
+		add_filter( 'woomp_checkout_v2_address_keys', $workaround );
+		$this->assertSame( $default, WooMP_Checkout_V2::get_address_keys() );
+		remove_filter( 'woomp_checkout_v2_address_keys', $workaround );
+
+		$custom = static function ( $keys ) {
+			$keys[] = 'billing_company';
+			return $keys;
+		};
+		add_filter( 'woomp_checkout_v2_address_keys', $custom );
+		list( $contact, $address ) = WooMP_Checkout_V2::split_billing_fields( [ 'billing_phone' => [], 'billing_company' => [] ] );
+		remove_filter( 'woomp_checkout_v2_address_keys', $custom );
+		$this->assertSame( [ 'billing_phone' ], array_keys( $contact ) );
+		$this->assertSame( [ 'billing_company' ], array_keys( $address ) );
 	}
 
 	/**
@@ -650,5 +673,108 @@ class CheckoutV2Test extends WP_UnitTestCase {
 		$this->assertStringContainsString( 'woomp-co__step--extra', $html );
 		$this->assertMatchesRegularExpression( '/class="woomp-co__ship" data-needs="1" data-kinds="\\{/', $html, '運送方式區塊帶伺服器端的分類' );
 		$this->assertStringContainsString( 'name="woocommerce-process-checkout-nonce"', $html );
+	}
+
+	// ------------------------------------------------------------------
+	// 先選運送方式：離島勾選框（issue #214）
+	// ------------------------------------------------------------------
+
+	/**
+	 * 輸出「先選運送方式」結帳頁，帳單欄位經過 Woomp 的 set_shipping_field()（與正式頁面相同，由它加離島勾選框）
+	 *
+	 * @param string[] $postcodes 運送區域設定的郵遞區號.
+	 * @return array<string, bool> 步驟 class 後綴 => 勾選框是否在這個步驟裡
+	 */
+	private function find_island_checkbox_steps( array $postcodes ): array {
+		$zone = new WC_Shipping_Zone();
+		$zone->set_zone_name( '離島測試區域' );
+		$zone->add_location( 'TW', 'country' );
+		foreach ( $postcodes as $postcode ) {
+			$zone->add_location( $postcode, 'postcode' );
+		}
+		$zone->save();
+
+		$this->add_to_cart(); // 購物車要先有實體商品，set_shipping_field() 才會加離島欄位.
+
+		// 結帳欄位會快取在 WC_Checkout 裡，換成每次都重新加上離島欄位.
+		$checkout = new WooMP_Checkout();
+		$fields   = WC()->checkout()->get_checkout_fields();
+		unset( $fields['billing']['billing_island'] );
+		$property = new ReflectionProperty( WC_Checkout::class, 'fields' );
+		$property->setAccessible( true );
+		$original = $property->getValue( WC()->checkout() );
+		$property->setValue( WC()->checkout(), WooMP_Checkout_V2::relax_address_fields( $checkout->set_shipping_field( $fields ) ) );
+		try {
+			list( $html ) = $this->render_checkout( true );
+		} finally {
+			$property->setValue( WC()->checkout(), $original );
+			$zone->delete();
+		}
+
+		$dom = new DOMDocument();
+		libxml_use_internal_errors( true );
+		$dom->loadHTML( '<?xml encoding="utf-8"?>' . $html );
+		libxml_clear_errors();
+		$xpath = new DOMXPath( $dom );
+		$steps = [];
+		foreach ( [ 'contact', 'ship', 'addr', 'extra' ] as $step ) {
+			$steps[ $step ] = $xpath->query( "//section[contains(@class,'woomp-co__step--{$step}')]//input[@id='billing_island']" )->length > 0;
+		}
+		return $steps;
+	}
+
+	/**
+	 * @testdox 先選運送方式：離島勾選框在「聯絡資訊」，不在會隱藏的「收件地址」、也不在會重畫的運送方式區塊
+	 */
+	public function test_ship_first_island_checkbox_outside_address_step(): void {
+		$this->assertSame(
+			[
+				'contact' => true,
+				'ship'    => false,
+				'addr'    => false,
+				'extra'   => false,
+			],
+			$this->find_island_checkbox_steps( [ '890', '891', '892' ] )
+		);
+	}
+
+	/**
+	 * @testdox 先選運送方式：運送區域沒有離島郵遞區號時不出現勾選框
+	 */
+	public function test_ship_first_no_island_checkbox_without_island_zone(): void {
+		$this->assertNotContains( true, $this->find_island_checkbox_steps( [ '100' ] ) );
+	}
+
+	/**
+	 * @testdox 先選運送方式：購物車不需要選運送方式時，勾選框跟收件地址一起隱藏
+	 */
+	public function test_ship_first_island_checkbox_hidden_when_shipping_not_needed(): void {
+		add_filter( 'woocommerce_cart_needs_shipping', '__return_false' );
+		$steps = $this->find_island_checkbox_steps( [ '890', '891', '892' ] );
+		remove_filter( 'woocommerce_cart_needs_shipping', '__return_false' );
+
+		$this->assertFalse( $steps['contact'] );
+		$this->assertTrue( $steps['addr'] );
+	}
+
+	/**
+	 * @testdox 只設定一個離島郵遞區號時，離島欄位不產生 PHP warning
+	 */
+	public function test_island_field_without_warning_for_single_postcode(): void {
+		$warnings = [];
+		set_error_handler( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler
+			static function ( $no, $message ) use ( &$warnings ) {
+				$warnings[] = $message;
+				return true;
+			}
+		);
+		try {
+			$steps = $this->find_island_checkbox_steps( [ '890' ] );
+		} finally {
+			restore_error_handler();
+		}
+
+		$this->assertTrue( $steps['contact'] );
+		$this->assertSame( [], array_values( array_filter( $warnings, static fn( $m ) => str_contains( $m, 'Undefined array key' ) ) ) );
 	}
 }

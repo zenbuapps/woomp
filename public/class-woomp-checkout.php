@@ -206,7 +206,7 @@ if ( ! class_exists( 'WooMP_Checkout' ) ) {
 					$fields['billing']['billing_island'] = [
 						'type'  => 'checkbox',
 						'label' => '寄送到離島區域',
-						'class' => [ $this->get_postcodes()[2] ],
+						'class' => [ $this->get_postcodes()[2] ?? '' ], // 索引保留自運送區域設定的列順序，第 3 列不是離島郵遞區號時沒有索引 2，不可產生 warning.
 						'clear' => true,
 					];
 				}
