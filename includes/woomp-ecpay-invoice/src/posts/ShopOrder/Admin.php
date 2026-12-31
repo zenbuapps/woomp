@@ -202,6 +202,11 @@ class Admin {
 			$order         = \wc_get_order( absint( $_GET['id'] ) );
 		}
 
+		// admin_init 比 WordPress 檢查頁面權限更早執行。
+		if ( $order && ! \Woomp_Invoice_Permission::can_edit_order( $order->get_id() ) ) {
+			return;
+		}
+
 		if ( get_option( 'wc_woomp_enabled_ecpay_invoice' ) && $is_order_edit && $order ) {
 			$invoice_data = [];
 
