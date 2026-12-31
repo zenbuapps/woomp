@@ -8,6 +8,8 @@
  * - 沒開「縣市／鄉鎮市下拉式選單」時，前端不會填郵遞區號，結果相同。
  *
  * 所以勾了離島、也選好離島門市時，在伺服器端計算運費前把包裹的目的地換成門市所在地的郵遞區號。
+ * 有設定 209 的商店也一樣：勾選框固定填 209（連江），連江與門市所在地運費不同時會算錯；
+ * 縣市下拉選單關閉時前端不填郵遞區號，會算成本島。
  * 還沒選門市、門市地址判斷不出離島縣市、該縣市沒有設定郵遞區號、或那個運送區域沒有這種超商時，維持原本的結果。
  * 只改計算用的包裹，不改顧客資料、訂單地址，也不改能不能送的判斷（WooMP_Checkout::get_island_cvs_error()）。
  *
@@ -366,11 +368,6 @@ if ( ! class_exists( 'WooMP_Island_Shipping' ) ) {
 				}
 			}
 			$moved = false;
-
-			// 有 209 的商店，前端已經填好離島郵遞區號，維持原本的行為.
-			if ( $stores && in_array( '209', array_map( 'strval', ( new WooMP_Checkout() )->get_postcodes() ), true ) ) {
-				$stores = [];
-			}
 
 			foreach ( $packages as $key => $package ) {
 				if ( ! isset( $stores[ $key ] ) || 'TW' !== ( $package['destination']['country'] ?? '' ) ) {

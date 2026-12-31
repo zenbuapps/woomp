@@ -782,7 +782,7 @@ class IslandCvsShippingFeeTest extends WP_UnitTestCase {
 	// ------------------------------------------------------------------
 
 	/**
-	 * @testdox 有 209：連江、金門分區且運費不同，金門門市照舊用連江的運費
+	 * @testdox 有 209：連江、金門分區且運費不同，運費依門市縣市，改選與取消都不留下前一個門市的結果
 	 */
 	public function test_209_separate_zones(): void {
 		$this->create_zones(
@@ -793,15 +793,56 @@ class IslandCvsShippingFeeTest extends WP_UnitTestCase {
 		);
 		$form = $this->form( $this->rate_ids['連江'][ self::CVS ], '', true, '209', '連江縣' );
 		$this->refresh( $form ); // 勾選離島，換到連江區域.
-		$form['CVSAddress'] = self::STORES['金門'];
-		$this->assert_fee( '連江', 200, $form );
+		$form['shipping_method'] = [ $this->rate_ids['連江'][ self::CVS ] ];
+		foreach ( [
+			'金門' => [ '金門', 160 ],
+			'連江' => [ '連江', 200 ],
+			'澎湖' => [ '連江', 200 ], // 沒設定澎湖，送出會被原規則擋下，運費不動.
+			'本島' => [ '連江', 200 ], // 勾著離島卻選本島門市，照舊用離島運費.
+		] as $store => list( $zone, $fee ) ) {
+			// 每次都從金門門市改選過去.
+			$form['CVSAddress'] = self::STORES['金門'];
+			$this->assert_fee( '金門', 160, $form );
+			$form['CVSAddress']      = self::STORES[ $store ];
+			$form['shipping_method'] = WC()->session->get( 'chosen_shipping_methods' );
+			$this->assert_fee( $zone, $fee, $form );
+			$form['shipping_method'] = WC()->session->get( 'chosen_shipping_methods' );
+		}
+
+		$this->assert_fee( '金門', 160, [ 'CVSAddress' => self::STORES['金門'] ] + $form );
+		$this->assert_fee( '本島', 60, $this->form( $this->rate_ids['金門'][ self::CVS ], '金門', false, '110', '臺北市' ) );
 	}
 
 	/**
-	 * @testdox 有 209：縣市選單關閉時前端不填郵遞區號，離島門市照舊用本島的運費
+	 * @testdox 有 209：縣市選單關閉時前端不填郵遞區號，離島門市仍用離島的運費
 	 */
 	public function test_209_without_county_select(): void {
 		$this->create_zones( [ '離島' => [ [ '209', '890' ], 160, 200 ] ] );
-		$this->assert_fee( '本島', 60, $this->form( $this->rate_ids['本島'][ self::CVS ], '金門' ) );
+		foreach ( [ '金門', '連江' ] as $store ) {
+			$this->open_checkout();
+			$this->assert_fee( '離島', 160, $this->form( $this->rate_ids['本島'][ self::CVS ], $store ) );
+			$this->assert_fee( '本島', 60, $this->form( $this->rate_ids['離島'][ self::CVS ], '本島' ) );
+			$this->assert_fee( '離島', 160, $this->form( $this->rate_ids['本島'][ self::CVS ], $store ) );
+			$this->assert_fee( '本島', 60, $this->form( $this->rate_ids['離島'][ self::CVS ], $store, false ) );
+		}
+	}
+
+	/**
+	 * @testdox 有 209：南竿、北竿分區時依鄉鎮判斷
+	 */
+	public function test_209_township(): void {
+		$this->create_zones(
+			[
+				'南竿' => [ [ '209' ], 200, 260 ],
+				'北竿' => [ [ '210' ], 230, 290 ],
+			]
+		);
+		$form = $this->form( $this->rate_ids['南竿'][ self::CVS ], '', true, '209', '連江縣' );
+		$this->refresh( $form ); // 勾選離島，換到南竿區域.
+		$form['CVSAddress'] = self::STORES['北竿'];
+		$this->assert_fee( '北竿', 230, $form );
+		$form['CVSAddress']      = self::STORES['連江'];
+		$form['shipping_method'] = [ $this->chosen() ];
+		$this->assert_fee( '南竿', 200, $form );
 	}
 }

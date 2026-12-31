@@ -172,6 +172,13 @@ Feature: 結帳流程
       Then 運費不套用離島門市
       And 回到結帳頁重新整理時，門市與離島運費仍保留
 
+    Scenario: 離島超商運費以門市縣市為準 — 有設定 209
+      Given 結帳模式為 onepage、twopage 或 onepage_v2
+      And 連江縣（209）與金門縣設在不同的運送區域，運費不同
+      And 顧客已勾選離島選項
+      When 顧客選擇金門縣的超商門市
+      Then 運費為金門縣所在運送區域的超商運費，不是連江縣的
+
     Scenario: 離島超商選擇警告 — 縣市未設定配送
       Given 結帳模式為 onepage 或 twopage
       And 運送區域沒有設定金門縣的郵遞區號
