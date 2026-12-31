@@ -268,6 +268,24 @@ V1（`payuni-credit-subscription`）以前付款成功只把卡設成預設，�
 - **續扣找卡**（`Request::find_renewal_card_token()`）：訂閱 `_payuni_v1_bound_token_id` 綁定的卡（同客人、V1 閘道）→ V1 閘道內的預設卡 → 最新一筆 V1 卡。沒有新 key 的舊訂閱從第 2 層開始，與以前相同；唯一差別是「cwtpfw 與 V1 都是預設」時改用 V1 預設卡（以前落到最新一筆）。
 - 沒有 WCS 時 `get_card_hash()` 照舊回空字串、綁訂閱略過。測試見 `PayuniV1SubscriptionTokenBindingTest`（含 WCS 排程續扣 hook 送出的 CreditHash 解密比對）。
 
+### 已取消的訂閱改回啟用中要補回日期（issue #222）
+
+WCS 不允許「已取消 → 啟用中」，是好用版用 `woocommerce_can_subscription_be_updated_to_active` 放行的，所以日期也要自己還原（`ReactivationSchedule`，`admin/resources/shop_subscription/`）。WCS 取消時會刪掉下次付款日與試用結束日，並把結束日期改成取消當下。
+
+- **取消前先記日期**：`woocommerce_subscription_pre_update_status`，從 active／on-hold／pending 轉到 cancelled／pending-cancel 時存 `_woomp_dates_before_cancellation`（UTC）；`ended` 是 WCS 會寫入的結束日期，用來判斷取消後有沒有人改過。待取消 → 已取消只更新 `ended`。已取消 → 待取消（取消後款項才入帳）改記新的付款日，但到期日沿用舊紀錄：WCS 會先把結束日期清成 0，那不是無期限；試用結束日也沿用。**取消當下試用還沒結束的**，WCS 重算時沒算到試用、會提早扣款，正確的首次扣款日又無法確定（WCS 正常情況會依入帳時間把試用往後延），所以付款日不填，紀錄帶 `reason => paid_in_trial`。恢復成功、或用 WCS 原本功能從待取消恢復後就刪，不複製到續訂單。寫入用「先刪再 `add_meta_data()`」，`update_meta_data()` 對已從資料庫刪掉的那筆會寫不進去。
+- **已指定的日期優先於紀錄**（`get_dates()`）：恢復前（`update_dates()`、REST）或恢復事件中（`cancelled_to_active`，含用另一個物件改的）指定的日期照指定的，一律以重新從資料庫讀出的值判斷。日期沒變又沒有提醒時不寫備註。
+- **下次付款日**：原本的付款日在 2 小時以後就沿用；否則用 WCS 的 `calculate_date( 'next_payment' )`，從最後一次付款照週期往後推到 2 小時以後（試用後首期、同步扣款從原本的付款日推）。取消期間跨過的付款日不補扣。
+- **在 clone 上計算**，算出未來的日期才 `update_dates()`。過去的付款日不可寫進正式的訂閱，以免被排程後立刻扣款。WCS 的 `set_*_date()` 不轉型，要傳 `WC_DateTime`。
+- **沒有紀錄的（更新前就取消）一律不推算付款日**，由管理員填：提前續訂、店家手動延後、商品後來改期數都算不出來，推算會提早扣款。到期日只有 WCS 存的 `end_date_pre_cancellation` 可信時才補（經過待取消、不早於取消日期、不是取消後才入帳）；不可信就保留取消時的結束日期並在提醒寫明，不可清成無期限。
+- **算不出來就不填**：到期日已過、到期日前沒有下一期、2 小時內、沒有紀錄。原因存 `_woomp_reactivated_without_next_payment`，編輯頁提醒到管理員填好；下次付款日填成未來的日期時由 `forget_missing_reason()`（`woocommerce_subscription_date_updated`）刪掉，否則日後扣完最後一期會誤報。付款日無法確定的（`UNSURE_REASONS`）在管理員填好前再取消、恢復，原因會跟著紀錄走，仍不推算。付款日由金流端控制的只提醒一次：管理員在列表恢復時當場提醒；其他情況（客人自己恢復、編輯頁送出）存 `_woomp_reactivated_notice_once`，編輯頁顯示一次就刪。取消日期一定清掉，否則管理員改日期會被 WCS 擋下。
+- **已有重新訂購的訂閱**（`_woomp_reactivated_with_resubscribe`）：備註與編輯頁寫明兩筆都可能扣款，其中一筆停掉後就不再提醒。兩個方向都查：由這筆重新訂購出去的，以及這筆是從哪一筆重新訂購來的；提醒出現在被恢復的那一筆。
+- **傳統訂單表開同步時**，WC 不會把刪除的 meta 同步到 HPOS，`save_records()` 會另外刪掉那邊的紀錄。
+- **備註只寫存檔後重新讀出的值**，和要寫入的不同就當成補回失敗。重讀前要先 `clear_cached_data()`：WCS 5.9.1 在 HPOS 下只寫日期時不清快取，會讀到舊值。
+- **狀態事件裡不可對傳進來的 `$subscription` 呼叫 `save()`**：WCS 5.9.1 的 `status_transition()` 等所有事件跑完才清掉轉換旗標，事件中存檔會讓整輪事件重跑（自己存就無限重跑，信件與其他外掛動作也重複）；7.2.1 一開始就清，所以只在舊版出事。日期用 `update_dates()`／`delete_date()`（只寫日期），meta 用另外 `new \WC_Subscription( $id )` 讀出的物件存，再 `$subscription->read_meta_data( true )` 同步。
+- **同一次變更只處理一次**：`handle_status_updated()` 用 `$handled` 標記，擋其他外掛存檔造成的重跑；下一次改狀態（`pre_update_status` 或其他轉換）時清除，丟例外也會解除。改這段要用 WCS 5.9.1 和 7.2.1 都跑過測試。
+- **編輯頁的過去日期**：WCS 把日期選擇器的 `minDate` 設成現在，jQuery UI 會把過去的日期顯示成今天，但送出的隱藏欄位 `{類型}_timestamp_utc` 沒變。`show_stored_past_dates()` 用隱藏欄位把顯示改回來，所有訂閱編輯頁都套用，只改顯示。
+- 只處理這一次轉換的那一筆，不掃描、不批次補其他訂閱。測試見 `SubscriptionReactivationDatesTest`（需要真的 WCS）。
+
 ### HPOS 相容性
 
 WooCommerce 7.1 起引入高效能訂單儲存（HPOS），訂單資料改存於專屬資料表而非 `wp_postmeta`。本外掛已完整宣告並實作 HPOS 相容。
@@ -284,6 +302,11 @@ WooCommerce 7.1 起引入高效能訂單儲存（HPOS），訂單資料改存於
 
 **Hook 遷移原則**：
 - `save_post_shop_order` 已全面改為 `woocommerce_process_shop_order_meta`
+- 掛 `save_post` 寫訂單資料一定要先確認自己的表單有送出（nonce＋權限＋欄位存在）：傳統訂單表下，改狀態、續訂、排程、REST、批次操作都會觸發 `save_post`；HPOS 開啟同步時，在裡面呼叫 `$order->save()` 還會無限遞迴。`InoviceManagement::save_meta_box()` 以前沒檢查，會清空 PayNow 的統編、抬頭、載具，公司發票開成個人發票。nonce 綁訂單 ID，同一次請求連帶儲存的母單、續訂單才不會被寫入。測試見 `PaynowInvoiceDataKeptTest`
+- 後台編輯頁的欄位一律掛 `woocommerce_process_shop_order_meta`（訂閱也是走這個事件；傳統訂單表與 HPOS 都只在編輯頁真的送出時觸發一次），不要掛 `save_post`：HPOS 開啟同步時，在 `save_post` 裡再存同一筆會無限迴圈，連取消訂閱都會卡住；沒開同步時則根本不觸發，值存不進去。HPOS 傳進來的訂單物件之後還會被 WC、WCS 存檔，要改同一個物件，不要另外讀一份。`InoviceManagement::save_meta_box()` 另以訂單 ID 防重入（`try`／`finally`）。測試見 `PaynowInvoiceSaveLoopTest`（走 WC 真正的編輯頁存檔流程，並限制 `save_post` 次數）
+- HPOS 沒開同步時，文章表裡只有佔位文章，`current_user_can( 'edit_post', $id )` 查到的是一般文章的權限：訂單主管會被擋、「編輯」角色反而會過。後台存訂單資料要和 WC 編輯頁同標準（`InoviceManagement::can_edit()`：`edit_shop_orders` 加上 `edit_post` 或 `manage_woocommerce`）
+- 後台下拉選單目前的值不在選項裡時（店家停用載具、移除捐贈單位、還沒設定過），瀏覽器會自動選第一個，不改欄位存檔也會改掉資料。`InoviceManagement::with_current_value()` 把目前的值補成「（已停用）」或「未設定」的選項；結帳頁的 `get_einvoice_fields()` 不受影響
+- 測試要在 `WP_DEBUG` 為 true 時跑：WordPress 官方映像的 `error_reporting` 預設不含棄用警告，`WP_DEBUG` 為 false 時會漏掉
 - 後台訂單列表欄位、批次操作、Meta Box 均採用 HPOS 雙重註冊（傳統 post 型 + `woocommerce_shop_order_list_table_*` hook 並存）
 
 ## 常用指令

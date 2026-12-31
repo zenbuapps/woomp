@@ -109,6 +109,9 @@ require $_tests_dir . '/includes/bootstrap.php';
 // 確保 WooCommerce 已安裝測試用資料表等。
 if ( class_exists( 'WC_Install' ) ) {
 	WC_Install::install();
+	// 全新資料庫第一次安裝時，WC 只更新 WP_Roles::$roles，記憶體裡的角色物件（role_objects）仍是舊的，
+	// 管理員會沒有 shop_order 權限（REST 回 403）。重新從資料庫載入。
+	wp_roles()->for_site();
 }
 
 // 重新載入角色：WC 安裝時用 $wp_roles->add_cap() 加權限，同一個請求裡已建立的角色物件不會更新，
