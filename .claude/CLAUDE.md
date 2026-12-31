@@ -235,7 +235,7 @@ HPOS 的 `bulk_actions-woocommerce_page_wc-orders` 傳入的就是 WooCommerce �
 
 ### ezPay 載具有新舊兩個名稱
 
-「ezPay 電子發票載具」在 2025-03 改名為「雲端電子發票載具」，兩者都開成 `CarrierType` 2（買受人 Email）。舊設定、舊訂單與結帳頁預設值（`Checkout::set_invoice_field()`）仍有舊名稱，程式不改寫它們，兩個名稱都要能讀、能開票。設定頁的選項經 `Woomp_Invoice_Data::get_ezpay_carrier_options()`：已存的值照原順序排在前面，因為 WooCommerce 複選欄位只存畫面上選取的選項、並依選項順序存，少列或換順序都會讓「只按儲存」改掉結帳頁的選項或預設選項。訂單與訂閱編輯頁的載具不在設定裡時也要列出並選取，否則會停在第一項，按開立就送出錯的載具；綠界與 ezPay 共用 `Woomp_Invoice_Data::get_missing_carrier_option()`。這種選項的文字會多「（已停用）」，後台 JS 要用選項的值判斷，不可用文字。測試見 `EzpayCarrierOldNameTest`、`InvoiceDisabledCarrierTest`。
+「ezPay 電子發票載具」在 2025-03 改名為「雲端電子發票載具」，兩者都開成 `CarrierType` 2（買受人 Email）。舊設定、舊訂單與結帳頁預設值（`Checkout::set_invoice_field()`）仍有舊名稱，程式不改寫它們，兩個名稱都要能讀、能開票。設定頁的選項經 `Woomp_Invoice_Data::get_ezpay_carrier_options()`：已存的值照原順序排在前面，因為 WooCommerce 複選欄位只存畫面上選取的選項、並依選項順序存，少列或換順序都會讓「只按儲存」改掉結帳頁的選項或預設選項。訂單與訂閱編輯頁的載具不在設定裡時也要列出並選取，否則會停在第一項，按開立就送出錯的載具；綠界與 ezPay 共用 `Woomp_Invoice_Data::get_missing_carrier_option()`；開立程式不認得的名稱不補，補了會開成紙本。英文後台存下的 `Mobile Code` 等名稱在編輯頁由 `resolve_carrier()` 換成中文名稱，自動開立沒有換。這種選項的文字會多「（已停用）」，後台 JS 要用選項的值判斷，不可用文字。測試見 `EzpayCarrierOldNameTest`、`InvoiceDisabledCarrierTest`。
 
 ### 結帳頁改發票類型時，載具的值與畫面要一致
 

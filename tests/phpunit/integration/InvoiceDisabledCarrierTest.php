@@ -189,6 +189,39 @@ final class InvoiceDisabledCarrierTest extends WP_UnitTestCase {
 		$this->assertSame( 'ecpay' === $vendor ? [] : $expected, $this->get_metabox_options( $vendor, $is_subscription, $empty_id ) );
 	}
 
+	/** 英文載具名稱 => 綠界的載具名稱、CarruerType、Print */
+	public function english_names(): array {
+		return [
+			[ 'Mobile Code', '手機條碼', 3, 0 ],
+			[ 'Citizen Digital Certificate', '自然人憑證', 2, 0 ],
+			[ 'Cloud Invoice', '雲端發票', 1, 0 ],
+			[ 'Paper Invoice', '紙本發票', '', 1 ],
+		];
+	}
+
+	/**
+	 * @testdox 綠界訂單的載具名稱是英文時，編輯頁選取對應的中文名稱並正確開立
+	 * @dataProvider english_names
+	 */
+	public function test_ecpay_english_name( string $english, string $name, $type, int $print ) {
+		update_option( 'wc_woomp_ecpay_invoice_carrier_type', array_values( array_diff( Woomp_Invoice_Data::ECPAY_CARRIERS, [ $name ] ) ) );
+		$id      = $this->make_order( 'ecpay', false, $english );
+		$options = $this->get_metabox_options( 'ecpay', false, $id );
+		$this->assertSame( [ $name => [ "{$name}（已停用）", true ] ], array_filter( $options, static fn( $option ) => $option[1] ) );
+		$this->update_from_edit_page( 'ecpay', $id, $options );
+		$send = ( new EcpayInvoiceHandler() )->build_issue_request( wc_get_order( $id ), 'T1' )->Send;
+		$this->assertSame( [ $type, $print ], [ $send['CarruerType'], $send['Print'] ] );
+	}
+
+	/**
+	 * @testdox 綠界不認得的載具名稱不補選項，和以前一樣停在第一項
+	 */
+	public function test_ecpay_unknown_name_unchanged() {
+		update_option( 'wc_woomp_ecpay_invoice_carrier_type', [ '手機條碼', '雲端發票' ] );
+		$id = $this->make_order( 'ecpay', false, 'モバイルコード' );
+		$this->assertSame( [ '手機條碼' => [ '手機條碼', false ], '雲端發票' => [ '雲端發票', false ] ], $this->get_metabox_options( 'ecpay', false, $id ) );
+	}
+
 	/**
 	 * @testdox 商家沒有存過載具設定時，編輯頁仍列出訂單原本的載具
 	 */

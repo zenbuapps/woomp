@@ -320,6 +320,52 @@ final class EzpayCarrierOldNameTest extends WP_UnitTestCase {
 		$this->assertSame( 'AB12345678901234', $sent['CarrierNum'] );
 	}
 
+	/** 英文載具名稱 × 設定 => 中文名稱、畫面文字、號碼、CarrierType */
+	public function english_names(): array {
+		return [
+			'手機條碼，仍在設定裡'     => [ 'Mobile Code', [ '自然人憑證', '手機條碼', self::CLOUD ], '手機條碼', '手機條碼', '/ABC1234', 0 ],
+			'手機條碼，已停用'         => [ 'Mobile Code', [ '自然人憑證' ], '手機條碼', '手機條碼（已停用）', '/ABC1234', 0 ],
+			'自然人憑證，仍在設定裡'   => [ 'Citizen Digital Certificate', [ '手機條碼', '自然人憑證' ], '自然人憑證', '自然人憑證', 'AB12345678901234', 1 ],
+			'自然人憑證，已停用'       => [ 'Citizen Digital Certificate', [ '手機條碼' ], '自然人憑證', '自然人憑證（已停用）', 'AB12345678901234', 1 ],
+		];
+	}
+
+	/**
+	 * @testdox 載具名稱是英文的訂單，從編輯頁開立用對應的載具，不會變紙本
+	 * @dataProvider english_names
+	 */
+	public function test_english_name_is_issued_with_matching_carrier( string $english, array $setting, string $name, string $label, string $number, int $type ) {
+		$id = $this->make_order( $english, $number );
+		update_option( self::OPTION, $setting );
+		$options = $this->get_metabox_options( $id );
+		$this->assertSame( [ $name => [ $label, true ] ], array_filter( $options, static fn( $option ) => $option[1] ) );
+		$this->assertArrayNotHasKey( $english, $options );
+		$sent = $this->issue_from_edit_page( $id, $number );
+		$this->assertSame( [ $type, $number, 'N' ], [ $sent['CarrierType'], $sent['CarrierNum'], $sent['PrintFlag'] ] );
+	}
+
+	/**
+	 * @testdox 設定裡仍是英文名稱時、以及不認得的名稱，編輯頁的選項和以前相同
+	 */
+	public function test_unknown_names_unchanged() {
+		update_option( self::OPTION, [ 'Mobile Code', self::CLOUD ] );
+		$this->assertSame( [ 'Mobile Code' => [ 'Mobile Code', true ], self::CLOUD => [ self::CLOUD, false ] ], $this->get_metabox_options( $this->make_order( 'Mobile Code' ) ) );
+		update_option( self::OPTION, [ '手機条码', self::CLOUD ] );
+		$this->assertSame( [ '手機条码' => [ '手機条码', false ], self::CLOUD => [ self::CLOUD, false ] ], $this->get_metabox_options( $this->make_order( 'モバイルコード' ) ) );
+	}
+
+	/**
+	 * @testdox 設定只剩舊名稱時，新名稱的訂單不標成已停用；兩個名稱都沒有才標
+	 */
+	public function test_new_name_is_not_disabled_while_old_name_is_enabled() {
+		$id = $this->make_order( self::CLOUD );
+		update_option( self::OPTION, [ '手機條碼' ] );
+		$this->assertSame( [ self::CLOUD . '（已停用）', true ], $this->get_metabox_options( $id )[ self::CLOUD ] );
+		update_option( self::OPTION, [ '手機條碼', self::OLD ] );
+		$this->assertSame( [ self::CLOUD, true ], $this->get_metabox_options( $id )[ self::CLOUD ] );
+		$this->assertSame( 2, $this->issue_from_edit_page( $id )['CarrierType'] );
+	}
+
 	/**
 	 * @testdox 訂單沒有載具資料，或載具還在設定裡時，編輯頁的選項和以前相同
 	 */
