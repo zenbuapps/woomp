@@ -310,6 +310,14 @@ final class PaynowInvoiceDataKeptTest extends WP_UnitTestCase {
 		$this->assert_data( self::B2B, $subscription->get_id(), '訂閱' );
 	}
 
+	/** 後台編輯頁送出：存文章之後，WC 觸發 woocommerce_process_shop_order_meta */
+	private function submit_form( int $id ): void {
+		wp_update_post( [ 'ID' => $id ] );
+		remove_all_actions( 'woocommerce_process_shop_order_meta' );
+		new InoviceManagement();
+		do_action( 'woocommerce_process_shop_order_meta', $id, get_post( $id ) ); // phpcs:ignore
+	}
+
 	/** 渲染訂閱的發票表單，回傳表單 nonce */
 	private function form_nonce( int $id ): string {
 		ob_start();
@@ -331,7 +339,7 @@ final class PaynowInvoiceDataKeptTest extends WP_UnitTestCase {
 			'paynow_ei_buyer_name'        => wp_slash( "O'Neil 公司" ),
 			'paynow_ei_ubn'               => '',
 		];
-		wp_update_post( [ 'ID' => $id ] );
+		$this->submit_form( $id );
 		$parent->update_status( 'processing' );
 
 		$this->assert_data(
@@ -357,7 +365,7 @@ final class PaynowInvoiceDataKeptTest extends WP_UnitTestCase {
 				InoviceManagement::NONCE_NAME => $nonce,
 				'paynow_ei_ubn'               => '87654321',
 			];
-			wp_update_post( [ 'ID' => $id ] );
+			$this->submit_form( $id );
 			$this->assert_data( self::B2B, $id, $message );
 		};
 		$submit( '', '沒有 nonce' );
