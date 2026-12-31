@@ -25,8 +25,12 @@ jQuery(function ($) {
 					action: "gen_invoice",
 					nonce: woomp_ecpay_invoice_params.ajax_nonce,
 					orderId: $btn.val(),
-					_invoice_type,
 				};
+				// 訂單列表沒有發票欄位，不送資料，沿用客人結帳時填的內容
+				if (!$('select[name="_invoice_type"]').length) {
+					return defaultPayload;
+				}
+				defaultPayload._invoice_type = _invoice_type;
 
 				switch (_invoice_type) {
 					case "individual":

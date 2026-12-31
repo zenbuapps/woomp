@@ -276,6 +276,7 @@ if ( ! defined( 'PAYNOW_SHIPPING_PLUGIN_URL' ) && 'yes' === get_option( 'wc_woom
  */
 require_once WOOMP_PLUGIN_DIR . 'includes/class-woomp-invoice-permission.php';
 require_once WOOMP_PLUGIN_DIR . 'includes/class-woomp-invoice-issuer.php';
+require_once WOOMP_PLUGIN_DIR . 'includes/class-woomp-invoice-data.php';
 
 /**
  * 引入 paynow-invoice

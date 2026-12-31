@@ -119,23 +119,14 @@ class Ajax {
 
 		$order_id = (int) ( $_POST['orderId'] ?? 0 ); // phpcs:ignore
 
-		$invoice_data_keys = [
-			'_ezpay_invoice_type',
-			'_ezpay_invoice_individual',
-			'_ezpay_invoice_carrier',
-			'_ezpay_invoice_company_name',
-			'_ezpay_invoice_tax_id',
-			'_ezpay_invoice_donate',
-		];
-
-		$invoice_data = [];
-		foreach ( $invoice_data_keys as $key ) {
-			$invoice_data[ $key ] = \sanitize_text_field( $_POST[ $key ] ?? '' ); // phpcs:ignore
-		}
-
 		$order = \wc_get_order( $order_id );
 		if ( ! $order ) {
 			return false;
+		}
+
+		$invoice_data = \Woomp_Invoice_Data::merge( '_ezpay_invoice_', $order->get_meta( '_ezpay_invoice_data' ), \wp_unslash( $_POST ) ); // phpcs:ignore
+		if ( null === $invoice_data ) {
+			return true;
 		}
 		$order->update_meta_data( '_ezpay_invoice_data', $invoice_data );
 		$order->save();
