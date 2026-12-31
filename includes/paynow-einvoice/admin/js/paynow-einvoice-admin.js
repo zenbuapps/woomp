@@ -97,4 +97,13 @@
 		}
 	);
 
+	// 設定頁：自動開立且時機選「等待付款」時，提醒客人付款前就會開發票
+	function togglePendingNotice() {
+		var isManual = 'manual' === $('input[name="wc_settings_tab_issue_mode"]:checked').val();
+		var isPending = 'pending' === $('#wc_settings_tab_issue_at').val();
+		$('#woomp-paynow-issue-at-pending').toggleClass('hidden', !isPending || isManual);
+	}
+	$(document).on('change', '#wc_settings_tab_issue_at, input[name="wc_settings_tab_issue_mode"]', togglePendingNotice);
+	$(togglePendingNotice);
+
 })(jQuery);

@@ -86,6 +86,10 @@ ECPay（綠界）閘道基底 `RY_ECPay_Gateway_Base` 已實作後台退款（`s
 
 `/wc-api/paynow_payment(_offline)` 是公開網址，任何人都能 POST。三個 handler 取得訂單後一律先過 `PayNow_Payment_Response::is_authentic_callback()`：訂單付款方式為 `paynow-*`、`TotalPrice` 等於訂單金額、`PassCode = sha1(WebNo + OrderNo + TotalPrice + 交易密碼 + TranStatus)`（大小寫不拘，用 `hash_equals`）。官方文件中 ibon／FamiPort／icash 產生代碼時的 PassCode 不含 `TranStatus`（虛擬帳號文件寫含，但取號也一併容許不含），**只對非 S 接受**——取號回傳經過消費者瀏覽器，對 S 也接受就能拿來偽造付款完成。文件註明 `WebNo`「僅用信用卡交易時回傳」，所以回呼沒帶 `WebNo` 不拒絕，PassCode 改用站台設定的 WebNo 計算；有帶但不符才拒絕。驗證通過後還要過 `should_ignore_callback()`：S 只處理 `Woomp_Payment_Callback_Guard::can_mark_paid()` 的訂單（已取消／已退款收到合法 S 只寫訂單備註，不改狀態——`payment_complete()` 允許 cancelled → processing）；非 S 只處理 pending 訂單。找訂單優先用 `Note1`（下單時送的訂單 ID），沒帶才把 `OrderNo` 當 ID，兩者都必須 `get_order_number() === OrderNo`，否則拒絕。驗證失敗以 `error` 等級寫入 `paynow-payment` log（不受除錯開關影響）。
 
+### PayNow 發票自動開立時機的第一項是空值
+
+`wc_settings_tab_issue_at` 的下拉選單第一項是「請選擇」（空值＝不自動開立，和從沒存過相同）。不可改回以訂單狀態當第一項：沒存過設定的店家只是按儲存，就會存成 `pending`；區塊結帳下單時訂單由 `checkout-draft` 轉成 `pending`，客人還沒付款就開發票。選「等待付款」時設定頁顯示提醒（`paynow-einvoice-admin.js`），已存成 `pending` 的站值與行為不變。測試見 `PaynowInvoiceIssueAtSettingTest`。
+
 ### LINE Pay 回呼必須先驗來源
 
 `/wc-api/wc_gateway_linepay_handler` 是公開 GET 網址：
