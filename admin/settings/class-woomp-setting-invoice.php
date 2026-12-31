@@ -339,11 +339,14 @@ class Woomp_Setting_Invoice extends WC_Settings_Page {
 							'id'      => 'wc_woomp_ezpay_invoice_carrier_type',
 							'class'   => 'wc-enhanced-select',
 							'type'    => 'multiselect',
-							'options' => [
-								__( '雲端電子發票載具', 'woomp' )  => __( '雲端電子發票載具', 'woomp' ),
-								__( 'Mobile Code', 'paynow-einvoice' ) => __( 'Mobile Code', 'paynow-einvoice' ),
-								__( 'Citizen Digital Certificate', 'paynow-einvoice' )    => __( 'Citizen Digital Certificate', 'paynow-einvoice' ),
-							],
+							'options' => Woomp_Invoice_Data::get_ezpay_carrier_options(
+								get_option( 'wc_woomp_ezpay_invoice_carrier_type' ),
+								[
+									__( '雲端電子發票載具', 'woomp' )  => __( '雲端電子發票載具', 'woomp' ),
+									__( 'Mobile Code', 'paynow-einvoice' ) => __( 'Mobile Code', 'paynow-einvoice' ),
+									__( 'Citizen Digital Certificate', 'paynow-einvoice' )    => __( 'Citizen Digital Certificate', 'paynow-einvoice' ),
+								]
+							),
 						],
 
 						[

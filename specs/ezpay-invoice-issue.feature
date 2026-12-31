@@ -77,6 +77,20 @@ Feature: EZPAY 電子發票開立
       And CarrierNum = rawurlencode(顧客 email)
       And KioskPrintFlag = 1
 
+    Scenario: 訂單上的載具已不在設定裡時，從訂單編輯頁開立
+      Given 訂單的個人發票選項為「ezPay 電子發票載具」
+      And 設定的載具類型只有「手機條碼」與「自然人憑證」
+      When 管理員在訂單編輯頁直接按「開立發票」
+      Then 發票區塊仍選取「ezPay 電子發票載具」
+      And CarrierType = 2
+
+    Scenario: 訂單的載具名稱是英文時，從訂單編輯頁開立
+      Given 訂單的個人發票選項為「Mobile Code」，載具編號為「/ABC1234」
+      And 設定的載具類型是中文名稱
+      When 管理員在訂單編輯頁直接按「開立發票」
+      Then 發票區塊選取「手機條碼」
+      And CarrierType = 0
+
     Scenario: 個人發票 — 無載具無捐贈時列印
       Given 顧客選擇發票類型為「個人」
       And 載具類型為空

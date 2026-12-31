@@ -110,9 +110,11 @@ class Field {
 
 		// 顯示個人發票類型
 
-		$options = '';
-		if ( \get_option( 'wc_woomp_ezpay_invoice_carrier_type' ) ) {
-			foreach ( \get_option( 'wc_woomp_ezpay_invoice_carrier_type' ) as $key => $value ) {
+		$options             = '';
+		$carrier_types       = \get_option( 'wc_woomp_ezpay_invoice_carrier_type' );
+		$_invoice_individual = \Woomp_Invoice_Data::resolve_carrier( $_invoice_individual, $carrier_types );
+		if ( $carrier_types ) {
+			foreach ( $carrier_types as $key => $value ) {
 				$options .= sprintf(
 				/*html*/'
 				<option value="%1$s" %2$s>%3$s</option>
@@ -123,6 +125,9 @@ class Field {
 				);
 			}
 		}
+
+		// 訂單上的載具已不在設定裡（例如舊名稱）時也要列出，否則會停在第一項，按開立就用錯的載具。
+		$options .= \Woomp_Invoice_Data::get_missing_carrier_option( $_invoice_individual, $carrier_types, \Woomp_Invoice_Data::EZPAY_CARRIERS );
 
 		printf(
 		/*html*/'
