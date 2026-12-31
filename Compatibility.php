@@ -16,6 +16,10 @@ final class Compatibility {
 
 	const AS_COMPATIBILITY_ACTION = 'woomp_compatibility_action_scheduler';
 
+	/** 排入工作時的鎖（options 的 key）與有效秒數 */
+	const SCHEDULE_LOCK_OPTION = 'woomp_compatibility_schedule_lock';
+	const SCHEDULE_LOCK_TTL    = 60;
+
 	/**
 	 * Singleton instance
 	 *
@@ -61,7 +65,57 @@ final class Compatibility {
 		if ( ! function_exists( 'as_enqueue_async_action' ) ) {
 			return;
 		}
-		\as_enqueue_async_action( self::AS_COMPATIBILITY_ACTION, [] );
+		// 排程沒在執行時，工作會一直停在待執行、版本標記也不會更新；沒有這個檢查，每個請求都會多排一筆。
+		if ( self::has_scheduled_action() ) {
+			return;
+		}
+		// 多個請求可能同時通過上面的檢查，只讓拿到鎖的那個排入，拿到鎖後再確認一次。
+		if ( ! self::acquire_schedule_lock() ) {
+			return;
+		}
+		try {
+			if ( ! self::has_scheduled_action() ) {
+				\as_enqueue_async_action( self::AS_COMPATIBILITY_ACTION, [] );
+			}
+		} finally {
+			\delete_option( self::SCHEDULE_LOCK_OPTION );
+		}
+	}
+
+	/**
+	 * 是否已有待執行或執行中的相容性工作
+	 *
+	 * @return bool
+	 */
+	private static function has_scheduled_action(): bool {
+		if ( function_exists( 'as_has_scheduled_action' ) ) {
+			return (bool) \as_has_scheduled_action( self::AS_COMPATIBILITY_ACTION );
+		}
+		// Action Scheduler 3.3 以前沒有 as_has_scheduled_action().
+		return false !== \as_next_scheduled_action( self::AS_COMPATIBILITY_ACTION );
+	}
+
+	/**
+	 * 取得排入工作的鎖
+	 *
+	 * 用 INSERT IGNORE 而不是 add_option()：add_option() 是 ON DUPLICATE KEY UPDATE，同時執行時兩邊都會成功。
+	 *
+	 * @return bool
+	 */
+	private static function acquire_schedule_lock(): bool {
+		global $wpdb;
+
+		$now = time();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::SCHEDULE_LOCK_OPTION, (string) $now ) );
+		if ( 1 === (int) $inserted ) {
+			return true;
+		}
+
+		// 上一個請求可能中途結束沒有放掉鎖：逾時後只有一個請求能接手.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$updated = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND CAST(option_value AS UNSIGNED) < %d", (string) $now, self::SCHEDULE_LOCK_OPTION, $now - self::SCHEDULE_LOCK_TTL ) );
+		return 1 === (int) $updated;
 	}
 
 	/**
