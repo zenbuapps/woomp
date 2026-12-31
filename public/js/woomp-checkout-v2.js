@@ -14,13 +14,38 @@
 	var busy = false;
 
 	// ---- 手機：訂單摘要收合 ----
-	$body.on( 'click', '.woomp-co__toggle', function () {
-		var $btn = $( this );
-		var $aside = $btn.closest( '.woomp-co__aside' );
-		var open = ! $aside.hasClass( 'is-open' );
+	function setSummaryOpen( $aside, open ) {
+		var $btn = $aside.find( '.woomp-co__toggle' );
 		$aside.toggleClass( 'is-open', open );
 		$btn.attr( 'aria-expanded', open ? 'true' : 'false' );
 		$btn.find( '.woomp-co__toggle-label' ).text( open ? params.i18n.hide : params.i18n.show );
+	}
+
+	$body.on( 'click', '.woomp-co__toggle', function () {
+		var $aside = $( this ).closest( '.woomp-co__aside' );
+		setSummaryOpen( $aside, ! $aside.hasClass( 'is-open' ) );
+	} );
+
+	// 離島超商不能寄送的說明（WooMP_Island_Shipping）請顧客改選運送方式：運送方式在摘要裡時，展開一次讓顧客找得到。
+	// 說明還在時不重複展開，顧客手動收合才能維持；說明消失後再出現才會再展開。
+	var islandCvsShown = false;
+	function openSummaryForIslandCvs( html ) {
+		var shown = String( html || '' ).indexOf( 'woomp_island_cvs' ) !== -1;
+		if ( shown && ! islandCvsShown ) {
+			var $aside = $( '.woomp-co__aside' );
+			if ( $aside.find( '[name^="shipping_method"]' ).length ) {
+				setSummaryOpen( $aside, true );
+			}
+		}
+		return shown;
+	}
+	$body.on( 'updated_checkout', function ( e, data ) {
+		if ( data && data.result ) {
+			islandCvsShown = openSummaryForIslandCvs( data.messages );
+		}
+	} );
+	$body.on( 'checkout_error', function ( e, html ) {
+		islandCvsShown = openSummaryForIslandCvs( html ) || islandCvsShown;
 	} );
 
 	$body.on( 'updated_checkout', function () {
