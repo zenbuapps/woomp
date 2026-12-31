@@ -126,7 +126,7 @@ final class EcpayInvoiceVoidMessageTest extends WP_UnitTestCase {
 
 		// 發票號碼長度不對，SDK 用 <br> 串接多個錯誤.
 		$text = $this->void_by_ajax( $this->make_order( 'A1' ) );
-		$this->assertStringContainsString( '請稍後再作廢一次', $text );
+		$this->assertStringContainsString( '發票號碼必須是 10 碼', $text );
 		$this->assertDoesNotMatchRegularExpression( '/<\/?\w/', $text );
 	}
 
