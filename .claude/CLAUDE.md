@@ -152,6 +152,10 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 
 綠界在明細加總和 `SalesAmount` 對不上時會回 `RtnCode 1200031`。`EcpayInvoiceHandler::build_invoice_items()` 的商品、運費、費用都列**含稅**金額，折扣行**不自己重算稅額**，一律用「訂單總額 − 已列出的明細」的差額（issue #137：以前用 `get_total_tax()` 算，那是折扣後的稅，而且含運費稅，只在 WC 沒開稅金時才剛好對）。多數台灣商店沒開 WC 稅金，所以稅相關的 bug 平常看不到，測試要開稅金才測得出來（`EcpayInvoiceItemsTest`）。
 
+### 綠界作廢發票：備註是 HTML，提示視窗是純文字
+
+`EcpayInvoiceHandler::invalid_invoice()` 回傳訂單備註用的 HTML，綠界回傳的文字先 `esc_html()`。後台提示視窗是 `alert()`，只能顯示純文字，所以由 `Ajax::to_plain_text()` 轉換後才送出；不可改成把這段 HTML 直接插進頁面。測試見 `EcpayInvoiceVoidMessageTest`。
+
 ### 綠界電子發票：續訂／排程中改背景開立（issue #190）
 
 訂閱續扣在 Action Scheduler 動作裡跑，訂單轉狀態時同步連綠界開票，加上同一個動作裡的其他工作，容易超過 AS 的 300 秒上限，扣款成功卻被標「失敗」。`WOOMPECPAYINVOICE\ShopOrder\Admin::issue_invoice()`（仍掛在 `woocommerce_order_status_{開立時機}`）遇到**續訂單**（`wcs_order_contains_renewal()`）、`wp_doing_cron()`、或正在執行 AS 動作時，改排 `woomp_ecpay_issue_invoice_async`（群組 `woomp`，參數 `[訂單ID]`），由 `issue_invoice_now()` 實際開票；前台結帳、後台手動改狀態照舊當下開票。
