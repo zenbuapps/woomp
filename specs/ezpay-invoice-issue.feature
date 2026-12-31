@@ -164,3 +164,41 @@ Feature: EZPAY 電子發票開立
       When 處理回傳結果
       Then 訂單備註寫入失敗訊息
       And _ezpay_invoice_result 設為錯誤訊息文字
+
+  Rule: 同一張訂單不重複開立（issue #202）
+
+    Scenario: 兩個請求同時開立同一張訂單
+      Given 第一個請求已送出、正在等待 ezPay 回應
+      When 第二個請求（自動或手動）也要開立
+      Then 第二個請求不呼叫 ezPay
+      And 手動開立回傳錯誤「另一個操作正在處理這張訂單的發票」
+
+    Scenario: 手動開立時已有有效發票
+      Given 訂單已有 _ezpay_invoice_number
+      When 管理員送出 gen_invoice_ezpay
+      Then 回傳錯誤並提示先作廢
+      And 不更新 _ezpay_invoice_data
+
+    Scenario: 送出後沒有收到明確結果
+      Given 送出前已把自訂編號與金額存進 _woomp_ezpay_invoice_attempts
+      When ezPay 逾時或回應格式不對
+      Then 系統以自訂編號與金額查詢 ezPay（SearchType=1）
+      And 已開立時補記發票到訂單
+      And 查不出來時標示結果不明，不再開新的一張
+
+    Scenario: 結果不明之後再次開立
+      Given 訂單有 sending 或 unknown 的開立紀錄
+      When 再次開立
+      Then 系統先查詢該編號
+      And 已開立時只補記
+      And 送出超過 180 秒且查無發票（INV20006）時才重新開立
+      And 其他情況維持結果不明
+
+    Scenario: 店家確認沒有開立
+      Given 訂單有結果不明的開立紀錄
+      When 店家在訂單動作選「重開 ezPay 發票（已確認未開立）」
+      Then 系統仍先查詢一次，沒有查到才重新開立
+
+    Scenario: 自訂編號長度
+      Then 自訂編號為「前綴 + 訂單編號 + _ + 時間」
+      And 超過 20 字時改用 36 進位時間並縮短前綴，保留訂單編號

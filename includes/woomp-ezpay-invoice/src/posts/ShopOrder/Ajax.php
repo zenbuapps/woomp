@@ -23,6 +23,16 @@ class Ajax {
 	}
 
 	/**
+	 * 取得發票處理器，和自動開立一樣可透過 `woomp_ezpay_invoice_handler` filter 替換
+	 *
+	 * @return EzPayInvoiceHandler
+	 */
+	private function get_handler() {
+		$handler = \apply_filters( 'woomp_ezpay_invoice_handler', null );
+		return $handler instanceof EzPayInvoiceHandler ? $handler : $this->invoice_handler;
+	}
+
+	/**
 	 * 開立發票
 	 */
 	public function generate_invoice() {
@@ -32,12 +42,21 @@ class Ajax {
 			\wp_die();
 		}
 
-		$update_result = $this->update_invoice_data();
-
 		$order_id = (int) ( $_POST['orderId'] ?? 0 ); // phpcs:ignore
 
+		// 已有發票時先擋下，才不會連訂單上的發票資料都被改掉。
+		if ( EzPayInvoiceHandler::has_valid_invoice( $order_id ) ) {
+			\wp_send_json_error( EzPayInvoiceHandler::get_exists_message() );
+		}
+
+		$update_result = $this->update_invoice_data();
+
 		if ($update_result ) {
-			$msg = $this->invoice_handler->generate_invoice( $order_id );
+			$handler = $this->get_handler();
+			$msg     = $handler->generate_invoice( $order_id );
+			if ( $handler->is_issue_blocked() ) {
+				\wp_send_json_error( $msg );
+			}
 			\wp_send_json_success( $msg );
 		} else {
 			\wp_send_json_error( __( '發票資料更新失敗！', 'woomp' ) );
@@ -82,7 +101,7 @@ class Ajax {
 		$order_id = (int) ( $_POST['orderId'] ?? 0 ); // phpcs:ignore
 
 		if ( ! empty( $order_id ) ) {
-			$msg = $this->invoice_handler->invalid_invoice( $order_id );
+			$msg = $this->get_handler()->invalid_invoice( $order_id );
 			\wp_send_json_success( $msg );
 		} else {
 			\wp_send_json_error( __( '發票作廢失敗！', 'woomp' ) );

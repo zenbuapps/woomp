@@ -173,6 +173,18 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 
 `_ezpay_invoice_status` 在 issue #148 修正前從未被寫入，正式站的舊訂單只有 `_ezpay_invoice_number`。所以 `Admin::invalid_invoice()`（自動作廢）一律看**發票號碼是否為空**，不看狀態欄位。狀態欄位現在仍會寫入（開立成功 `'1'`；作廢成功或 `LIB10005` 為 `'0'`），用來和 `specs/` 對齊，但流程不依賴它。作廢失敗時 `EzPayInvoiceHandler::invalid_invoice()` 回傳 ezPay 的錯誤訊息。測試透過 `woomp_ezpay_invoice_handler` filter 加上 `new EzPayInvoiceHandler( $fake )` 注入假 API（ezPay 套件用 Guzzle，`pre_http_request` 攔不到），見 `EzpayInvoiceAutoVoidTest`。
 
+### ezPay 電子發票不重複開立（issue #202）
+
+自動與手動開立都走 `EzPayInvoiceHandler::generate_invoice()`，保護在這裡，不在呼叫端：
+
+- **鎖**：`InvoiceLock`（options `woomp_ezpay_invoice_lock_{訂單ID}`，`INSERT IGNORE`，180 秒，每次連線 ezPay 前延長）。有效時間必須大於 `EzPayClient` 最長的等待時間。行程中止殘留的鎖，過期一天後由別張訂單開立時順手刪除。不用 `GET_LOCK()`：叢集、連線代理不支援，斷線重連會默默失去鎖。拿不到鎖就不送；資料庫出錯也不送並寫訂單備註。作廢共用同一把鎖。
+- **連線用 `EzPayClient`**，不直接用套件的 `EzpayInvoice`：套件沒有逾時，等待超過鎖的有效時間就會重複開立。逾時 60 秒、最多跟隨一次轉址，回應不是 ezPay 格式就丟例外。保護不放在 vendor，套件重裝也不受影響。
+- **拿到鎖後直接讀資料庫**（`read_state()`，HPOS 讀 `wc_orders_meta`、否則讀 `postmeta`），不可改用 `WC_Order` 或快取判斷有沒有發票。
+- **送出前先存紀錄**：`_woomp_ezpay_invoice_attempts`（自訂編號 → 狀態、時間、金額、商店代號、環境、訂單 ID），確認寫進資料庫才送。沒有明確結果（逾時、非 ezPay 格式、`KEY10014`／`INV10021`／`NOR10001`）就用 `invoice_search`（`SearchType=1`）查同一個編號：已開立就補記；查不出來標 `unknown` 並停止。
+- **下次開立先查清楚** `sending`／`unknown` 的紀錄。只有 `INV20006`（查無發票資料）且送出超過 180 秒才算「確定沒有開立」，其他錯誤碼一律當結果不明。商店代號換過就無法查詢，也算不明。店家可用訂單動作 `woomp_ezpay_confirm_reissue` 解除，解除時仍會先查一次。
+- **自訂編號不可改成固定值**：多個網站會共用同一個 ezPay 商店，固定編號會互撞，查回別站的發票。格式維持 `{前綴}{訂單ID}_{時間}`；超過 20 字時改用 36 進位時間並縮短前綴，不可從尾端截斷。
+- 測試見 `EzpayInvoiceDuplicateTest`；兩個真實行程同時開立用 `wp eval-file tests/standalone/ezpay-invoice-concurrency.php`（只在測試站跑）。
+
 ### PayNow 電子發票不送買家地址
 
 外掛不寄紙本發票，`Paynow_Einvoice::get_buyer_addr()` 預設回傳空字串（issue #150；以前送 `BRING` + 帳單地址，只是讓 PayNow 多存一份個資）。需要時用 `paynow_ei_send_buyer_address` filter 回 true 恢復。每列明細送出前經 `paynow_ei_invoice_data` filter（`$data, $order, $order_item`，值不含 `'` 前綴）；PayNow 的 csvStr **依位置解析**，`format_invoice_row()` 固定 17 欄的順序，filter 移除的欄位送空值、多加的忽略，逗號／換行換成空白。測試見 `PaynowEinvoiceBuyerDataTest`（攔 `pre_http_request` 解 csvStr）。
