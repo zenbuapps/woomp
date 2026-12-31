@@ -215,7 +215,15 @@ class Paynow_Einvoice {
 		wp_die();
 	}
 
-	function paynow_register_paynow_actions() {
+	/**
+	 * 在訂單列表的批次動作加上「開立 PayNow 電子發票」，保留 WooCommerce 與其他外掛原有的動作
+	 *
+	 * @param array $bulk_actions 原有的批次動作.
+	 * @return array
+	 */
+	function paynow_register_paynow_actions( $bulk_actions = [] ) {
+		$bulk_actions = is_array( $bulk_actions ) ? $bulk_actions : [];
+
 		$bulk_actions['paynow_bulk_issue_einvoice'] = __( 'Issue PayNow E-Invoice', 'paynow-einvoice' );
 		return $bulk_actions;
 	}

@@ -148,6 +148,10 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 
 測試見 `EcpayPickupReminderTest`。
 
+### 訂單列表的批次動作 filter 要保留傳入的動作
+
+HPOS 的 `bulk_actions-woocommerce_page_wc-orders` 傳入的就是 WooCommerce 內建動作（改狀態、丟垃圾桶）。callback 一定要接收參數、加上自己的再回傳；`Paynow_Einvoice::paynow_register_paynow_actions()` 以前沒接參數，啟用 PayNow 發票後內建與其他外掛的批次動作全部不見。測試見 `PaynowBulkActionsTest`。
+
 ### 出貨信附上物流單號（issue #205）
 
 「已出貨」（`WMP_Shipped`）與「配送中」（`RY_ECPay_Shipping_Email_Customer_CVS_Transporting`）共用 trait `Woomp_Email_Shipping_No`，各自的郵件設定有 `show_shipping_no` 開關，**預設關閉**；關閉或沒有單號時信件內容與以前逐字相同。單號由 `WooMP_Order_Public::get_ecpay_shipping_numbers()`／`get_manual_shipping_number()` 提供，和「我的帳號」訂單頁同一份來源，改一邊兩邊都會變。範本收到 `$shipping_numbers`（字串陣列，可能沒傳，要用 `empty()` 判斷）。佈景主題覆寫過 `customer-cvs-transporting.php` 時不會出現單號也不會出錯，設定頁會顯示提示。測試見 `ShippedEmailTrackingNoTest`。
