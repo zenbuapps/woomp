@@ -10,6 +10,7 @@
 
 		_paynow_ei_issue_type = 'b2c';
 		_paynow_ei_carrier_type = '';
+		_last_carrier_type = ''; // 改選公司或捐贈前的載具，改回個人時還原
 
 		constructor() {
 			this.attachEvents();
@@ -29,6 +30,7 @@
 			}
 
 			if ('b2c' === value) {
+				this.restoreCarrierType();
 				this.paynow_ei_carrier_type = $('#paynow_ei_carrier_type').val();
 			}
 		}
@@ -38,6 +40,16 @@
 			this.changeFields();
 		}
 
+		/**
+		 * 商家沒有提供雲端載具（空值選項）時，清空後沒有任何選項被選取，要還原成原本的載具，沒有就用第一個選項
+		 */
+		restoreCarrierType() {
+			const $carrierType = $('#paynow_ei_carrier_type');
+			if (null === $carrierType.val()) {
+				$carrierType.val(this._last_carrier_type || $carrierType.find('option').first().val());
+			}
+		}
+
 		changeFields() {
 			const issue_type = this._paynow_ei_issue_type;
 			const carrier_type = this._paynow_ei_carrier_type;
@@ -45,6 +57,7 @@
 			const displayCarrierType = issue_type === 'b2c' ? 'show' : 'hide';
 			$('#paynow_ei_carrier_type').closest('p')?.[displayCarrierType](); // 隱藏/顯示整個載具類型 show() / hide()
 			if ('hide' === displayCarrierType) {
+				this._last_carrier_type = $('#paynow_ei_carrier_type').val() || this._last_carrier_type;
 				$('#paynow_ei_carrier_type').val('');
 			}
 

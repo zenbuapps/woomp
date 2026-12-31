@@ -199,25 +199,16 @@ jQuery(function ($) {
 			$("#invoiceDonate")
 		);
 
+		// 用選項的值判斷：載具已停用時，選項文字會多「（已停用）」
 		$('select[name="_invoice_individual"]').on("change", function () {
-			if (
-				$('select[name="_invoice_individual"] option:selected').text() ===
-				"自然人憑證" ||
-				$('select[name="_invoice_individual"] option:selected').text() ===
-				"手機條碼"
-			) {
+			if (["自然人憑證", "手機條碼"].includes($(this).val())) {
 				$("#invoiceCarrier").show();
 			} else {
 				$("#invoiceCarrier").hide();
 			}
 		});
 
-		if (
-			$('select[name="_invoice_individual"] option:selected').text() ===
-			"自然人憑證" ||
-			$('select[name="_invoice_individual"] option:selected').text() ===
-			"手機條碼"
-		) {
+		if (["自然人憑證", "手機條碼"].includes($('select[name="_invoice_individual"]').val())) {
 			$("#invoiceCarrier").show();
 		} else {
 			$("#invoiceCarrier").hide();

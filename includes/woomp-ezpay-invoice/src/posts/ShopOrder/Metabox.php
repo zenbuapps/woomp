@@ -124,17 +124,8 @@ class Field {
 			}
 		}
 
-		// 訂單上的載具已不在設定裡（例如舊名稱）時也要列出，否則會停在第一項，按開立就用錯的載具。
-		$carrier_types = (array) \get_option( 'wc_woomp_ezpay_invoice_carrier_type' );
-		if ( is_string( $_invoice_individual ) && '' !== $_invoice_individual && ! in_array( $_invoice_individual, $carrier_types, true ) ) {
-			$options .= sprintf(
-			/*html*/'
-			<option value="%1$s" selected="selected">%2$s</option>
-			',
-				\esc_attr( $_invoice_individual ),
-			\esc_html( \Woomp_Invoice_Data::get_ezpay_missing_carrier_label( $_invoice_individual ) )
-			);
-		}
+		// 訂單上的載具已不在設定裡（例如舊名稱）時也要列出。
+		$options .= \Woomp_Invoice_Data::get_missing_carrier_option( $_invoice_individual, \get_option( 'wc_woomp_ezpay_invoice_carrier_type' ) );
 
 		printf(
 		/*html*/'

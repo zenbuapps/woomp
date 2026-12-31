@@ -235,7 +235,11 @@ HPOS 的 `bulk_actions-woocommerce_page_wc-orders` 傳入的就是 WooCommerce �
 
 ### ezPay 載具有新舊兩個名稱
 
-「ezPay 電子發票載具」在 2025-03 改名為「雲端電子發票載具」，兩者都開成 `CarrierType` 2（買受人 Email）。舊設定、舊訂單與結帳頁預設值（`Checkout::set_invoice_field()`）仍有舊名稱，程式不改寫它們，兩個名稱都要能讀、能開票。設定頁的選項經 `Woomp_Invoice_Data::get_ezpay_carrier_options()`：已存的值照原順序排在前面，因為 WooCommerce 複選欄位只存畫面上選取的選項、並依選項順序存，少列或換順序都會讓「只按儲存」改掉結帳頁的選項或預設選項。訂單編輯頁的載具不在設定裡時也要列出並選取，否則會停在第一項，按開立就送出錯的載具。測試見 `EzpayCarrierOldNameTest`。
+「ezPay 電子發票載具」在 2025-03 改名為「雲端電子發票載具」，兩者都開成 `CarrierType` 2（買受人 Email）。舊設定、舊訂單與結帳頁預設值（`Checkout::set_invoice_field()`）仍有舊名稱，程式不改寫它們，兩個名稱都要能讀、能開票。設定頁的選項經 `Woomp_Invoice_Data::get_ezpay_carrier_options()`：已存的值照原順序排在前面，因為 WooCommerce 複選欄位只存畫面上選取的選項、並依選項順序存，少列或換順序都會讓「只按儲存」改掉結帳頁的選項或預設選項。訂單與訂閱編輯頁的載具不在設定裡時也要列出並選取，否則會停在第一項，按開立就送出錯的載具；綠界與 ezPay 共用 `Woomp_Invoice_Data::get_missing_carrier_option()`。這種選項的文字會多「（已停用）」，後台 JS 要用選項的值判斷，不可用文字。測試見 `EzpayCarrierOldNameTest`、`InvoiceDisabledCarrierTest`。
+
+### 結帳頁改發票類型時，載具的值與畫面要一致
+
+三家發票各自的結帳 JS 在改選公司／捐贈時會清空載具，改回個人時由 `restoreCarrier()`（立吉富為 `restoreCarrierType()`）還原：ezPay 還原改選前的載具；綠界與立吉富有提供雲端載具時一律回到雲端，沒有才還原改選前的。沒有改選前的載具就用第一個選項。對下拉選單 `.val()` 一個不存在的選項會變成沒有選取，送出時整個欄位不見，ezPay 就會開成紙本；而 selectWoo 只在觸發 `change` 時才更新畫面，所以改值後一定要 `trigger('change')`。E2E 見 `tests/e2e/tests/03-invoice/carrier-type-switch.spec.ts`。
 
 ### PayNow 電子發票不送買家地址
 

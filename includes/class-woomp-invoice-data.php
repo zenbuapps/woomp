@@ -84,14 +84,21 @@ final class Woomp_Invoice_Data {
 	}
 
 	/**
-	 * 訂單上的 ezPay 載具已經不在設定裡時，顯示的文字
+	 * 訂單上的載具已不在設定裡（停用或舊名稱）時，編輯頁要補上的選項
 	 *
-	 * @param string $value 訂單上的載具名稱.
-	 * @return string
+	 * 少了這個選項，下拉選單會停在第一項，按開立就用錯的載具。綠界與 ezPay 共用。
+	 *
+	 * @param mixed $value   訂單上的載具名稱，沒有載具資料時是空值.
+	 * @param mixed $enabled 設定裡的載具，沒有設定時不是陣列.
+	 * @return string 已選取的 option，不需要時是空字串
 	 */
-	public static function get_ezpay_missing_carrier_label( string $value ): string {
+	public static function get_missing_carrier_option( $value, $enabled ): string {
+		if ( ! is_string( $value ) || '' === $value || in_array( $value, (array) $enabled, true ) ) {
+			return '';
+		}
 		/* translators: %s: 選項名稱 */
-		return self::EZPAY_OLD_CARRIER === $value ? self::get_ezpay_old_carrier_label() : sprintf( __( '%s（已停用）', 'woomp' ), $value );
+		$label = self::EZPAY_OLD_CARRIER === $value ? self::get_ezpay_old_carrier_label() : sprintf( __( '%s（已停用）', 'woomp' ), $value );
+		return sprintf( '<option value="%1$s" selected="selected">%2$s</option>', esc_attr( $value ), esc_html( $label ) );
 	}
 
 	/**

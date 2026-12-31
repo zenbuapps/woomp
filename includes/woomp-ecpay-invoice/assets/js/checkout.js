@@ -22,6 +22,26 @@ jQuery(document).ready(function ($) {
 	$('#company-name_field').hide();
 	$('#billing_company_field').hide();
 
+	// 改選公司或捐贈前的載具，改回個人時還原
+	var lastCarrier = $('#individual-invoice').val();
+
+	// 記住目前的載具並清空，公司與捐贈發票不送載具
+	function clearCarrier() {
+		lastCarrier = $('#individual-invoice').val() || lastCarrier;
+		$('#individual-invoice').val('');
+	}
+
+	// 回到個人發票時預設為雲端發票；商家沒有提供雲端發票時，還原原本的載具，沒有就用第一個選項
+	function restoreCarrier() {
+		var $carrier = $('#individual-invoice');
+		var current = $carrier.val() || lastCarrier;
+		$carrier.val('雲端發票');
+		if (!$carrier.val()) {
+			$carrier.val(current || $carrier.find('option').first().val());
+		}
+		// 一定要觸發 change：只改值不會更新畫面上的選項文字與載具號碼欄
+		$carrier.trigger('change');
+	}
 	
 	// 當發票類型改變，顯示對應的數值
 	$("#invoice-type").change(function () {
@@ -30,8 +50,7 @@ jQuery(document).ready(function ($) {
 		// 發票類型為個人，顯示載具類別區塊
 		if (selection == 'individual') {
 			$('#individual-invoice_field').show();
-			// 預設為雲端發票，避免載具區域顯示
-			$('#individual-invoice').val('雲端發票');
+			restoreCarrier();
 			$('#taxid-number_field').hide();
 			$('#donate-number_field').hide();
 			$('#company-name_field').hide();
@@ -40,7 +59,7 @@ jQuery(document).ready(function ($) {
 		//發票類型為公司，顯示統編區塊
 		else if (selection == 'company') {
 			$('#individual-invoice_field').hide();
-			$('#individual-invoice').val(''); // 個人發票選項數值清空
+			clearCarrier();
 			$('#carrier-number_field').hide();
 			$('#taxid-number_field').show();
 			$('#donate-number_field').hide();
@@ -51,7 +70,7 @@ jQuery(document).ready(function ($) {
 		//發票類型為捐贈，顯示捐贈碼區塊
 		else {
 			$('#individual-invoice_field').hide();
-			$('#individual-invoice').val(''); // 個人發票選項數值清空
+			clearCarrier();
 			$('#carrier-number_field').hide();
 			$('#taxid-number_field').hide();
 			$('#donate-number_field').show();

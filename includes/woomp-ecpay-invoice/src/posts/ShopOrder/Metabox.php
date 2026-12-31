@@ -118,6 +118,9 @@ class Field {
 				}
 			}
 
+			// 訂單上的載具已不在設定裡（商家後來停用）時也要列出。
+			$options .= \Woomp_Invoice_Data::get_missing_carrier_option( $_invoice_individual, \get_option( 'wc_woomp_ecpay_invoice_carrier_type' ) );
+
 			printf(
 			/*html*/'
 			<div id="invoiceIndividual" style="display:none">
