@@ -84,6 +84,17 @@ class Paynow_Einvoice {
 	 */
 	private $mem_password;
 
+	/**
+	 * 批次開立時，連續幾張結果不明就停止
+	 */
+	private const BULK_MAX_UNKNOWN = 3;
+
+	/**
+	 * 防重複開立
+	 *
+	 * @var Paynow_Einvoice_Issuer
+	 */
+	private $issuer;
 
 	/**
 	 * Constructor
@@ -104,6 +115,7 @@ class Paynow_Einvoice {
 		$this->api_url      = ( $this->sandbox ) ? 'https://testinvoice.paynow.com.tw' : 'https://invoice.paynow.com.tw';
 
 		$this->load_dependencies();
+		$this->issuer = new Paynow_Einvoice_Issuer( $this );
 		$this->set_locale();
 		$this->define_admin_hooks();
 		$this->define_public_hooks();
@@ -134,6 +146,10 @@ class Paynow_Einvoice {
 
 			// 手動開立發票
 			$this->loader->add_action( 'wp_ajax_paynow_issue_einvoice', $this, 'paynow_ajax_issue_einvoice' );
+
+			// 上次開立結果不明時，讓店家確認後重新開立
+			$this->loader->add_filter( 'woocommerce_order_actions', $this->issuer, 'add_confirm_action', 10, 2 );
+			$this->loader->add_action( 'woocommerce_order_action_' . $this->issuer->get_action_name(), $this->issuer, 'confirm_reissue' );
 
 			// 作廢發票
 			$this->loader->add_action( 'wp_ajax_paynow_cancel_einvoice', $this, 'paynow_ajax_cancel_einvoice' );
@@ -174,33 +190,8 @@ class Paynow_Einvoice {
 			return;
 		}
 
-		// 已發行
-		$is_issued = $order->get_meta( '_paynow_ei_issued' ) === 'yes';
-		if ($is_issued ) {
-			return;
-		}
-
-		$result = $this->issue_einvoice( [ $order_id ] );
-
-		// $this->pn_write_log( $result );
-
-		if ( count( $result ) > 1 ) {
-
-			$order->update_meta_data( '_paynow_ei_issued', 'yes' );
-			$order->save();
-
-			if ( array_key_exists( $order_id, $result['invoices'] ) ) {
-
-				$order->update_meta_data( '_paynow_ei_result_invoice_number', $result['invoices'][ $order_id ] );
-				$order->add_order_note( __( 'E-Invoice issued successfully.' ) . $result['invoices'][ $order_id ] );
-				$order->save();
-
-				do_action( 'paynow_einvoice_after_issued_success', $order_id, $result['invoices'][ $order_id ] );
-			}
-		} else {
-
-			$order->add_order_note( __( 'E-Invoice issued failed.' ) . $result[0] );
-		}
+		// 已開立時 issue() 不會再送，結果寫在訂單備註。
+		$this->issuer->issue( (int) $order_id );
 	}
 
 	// 手動開立發票可以在任何訂單狀態下執行
@@ -208,37 +199,15 @@ class Paynow_Einvoice {
 
 		if ( check_ajax_referer( 'paynow_issue_einvoice', '_wpnonce', false ) ) {
 
-			$order_id = $_GET['order_id'];
-			$order    = \wc_get_order( $order_id );
+			$order_id = (int) ( $_GET['order_id'] ?? 0 );
+			$result   = $this->issuer->issue( $order_id );
 
-			// 已發行
-			$is_issued = $order->get_meta( '_paynow_ei_issued' );
-			if ( ! empty( $is_issued ) || $is_issued == 'yes' ) {
-				wp_send_json_error( [ 'message' => __( 'E-Invoice is already issued.', 'paynow-einvoice' ) ] );
+			if ( in_array( $result['result'], [ 'issued', 'recovered' ], true ) ) {
+				wp_send_json_success( [ 'order_id' => $order_id ] );
 			}
 
-			$result = $this->issue_einvoice( [ $order_id ] );
-
-			if ( count( $result ) > 1 ) {
-
-				$this->log( 'issue invoice success' );
-				$order->update_meta_data( '_paynow_ei_issued', 'yes' );
-
-				if ( array_key_exists( $order_id, $result['invoices'] ) ) {
-					$order->update_meta_data( '_paynow_ei_result_invoice_number', $result['invoices'][ $order_id ] );
-					$order->save();
-					$order->add_order_note( __( 'E-Invoice issued successfully.', 'paynow-einvoice' ) . $result['invoices'][ $order_id ] );
-					do_action( 'paynow_einvoice_after_issued_success', $order_id, $result['invoices'][ $order_id ] );
-					wp_send_json_success( [ 'order_id' => $order_id ] );
-				}
-			} else {
-
-				$this->log( 'issue invoice failed' );
-				$this->log( $result[0] );
-				$order->add_order_note( __( 'E-Invoice issued failed' ) . ', ' . $result[0] );
-
-				wp_send_json_error( [ 'message' => __( 'E-Invoice issued failed.', 'paynow-einvoice' ) . $result[0] ] );
-			}
+			$prefix = 'failed' === $result['result'] ? __( 'E-Invoice issued failed.', 'paynow-einvoice' ) : '';
+			wp_send_json_error( [ 'message' => $prefix . $result['message'] ] );
 		} else {
 			wp_send_json_error( 'unsecure ajax call' );
 		}
@@ -257,54 +226,77 @@ class Paynow_Einvoice {
 			return $redirect_to;
 		}
 
-		$already_issued_orders = [];
-		$issued_orders         = [];
+		// 同一個 filter 較早的 callback（WooMP_Order::print_shipping_note）不回傳網址。
+		$redirect_to = $redirect_to ? $redirect_to : Woomp_HPOS_Helper::get_order_list_url();
+		$redirect_to = remove_query_arg( array_merge( [ 'issued_orders', 'issue_invoice_error' ], array_keys( self::get_bulk_notices() ) ), $redirect_to );
+		$issued      = 0;
+		$error       = '';
+		$unknown_run = 0;
+		$lists       = array_fill_keys( array_keys( self::get_bulk_notices() ), [] );
 
+		// 逐筆處理：每張有自己的鎖與結果，一張失敗不影響其他張。
 		foreach ( $post_ids as $post_id ) {
 			$order = wc_get_order( $post_id );
-			if ( ! $order ) {
+			if ( ! $order || ! Woomp_Invoice_Permission::can_edit_order( $order->get_id() ) ) {
+				continue;
+			}
+			$order_id = $order->get_id();
+			if ( $unknown_run >= self::BULK_MAX_UNKNOWN ) {
+				$lists['paynow_ei_stopped'][] = $order_id;
 				continue;
 			}
 
-			// 已發行（使用 HPOS 相容的 get_meta）
-			$is_issued = $order->get_meta( '_paynow_ei_issued' );
-			if ( ! empty( $is_issued ) || $is_issued == 'yes' ) {
-				$already_issued_orders[] = $order->get_id();
-			}
-
-			$issued_orders[] = $order->get_id();
-		}
-
-		if ( count( $issued_orders ) > 0 ) {
-
-			$result = $this->issue_einvoice( $issued_orders );
-
-			if ( count( $result ) > 1 ) {
-
-				$issued_orders = $result['invoices'];
-
-				foreach ( $issued_orders as $order_id => $invoice_no ) {
-					$bulk_order = wc_get_order( $order_id );
-					$bulk_order->update_meta_data( '_paynow_ei_issued', 'yes' );
-					$bulk_order->update_meta_data( '_paynow_ei_result_invoice_number', $invoice_no );
-					$bulk_order->save();
-					$bulk_order->add_order_note( __( 'E-Invoice issued successfully:' ) . $invoice_no );
-					do_action( 'paynow_einvoice_after_issued_success', $order_id, $invoice_no );
-				}
-
-				$redirect_to = add_query_arg( 'issued_orders', count( $issued_orders ), $redirect_to );
-				return $redirect_to;
-			} else {
-
-				$last_order = wc_get_order( end( $post_ids ) );
-				$last_order->add_order_note( __( 'E-Invoice issued failed:' ) . $result[0] );
-				$redirect_to = add_query_arg( 'issue_invoice_error', $result[0], $redirect_to );
-				return $redirect_to;
+			$result      = $this->issuer->issue( $order_id );
+			$unknown_run = 'unknown' === $result['result'] ? $unknown_run + 1 : 0;
+			switch ( $result['result'] ) {
+				case 'issued':
+				case 'recovered':
+					++$issued;
+					break;
+				case 'exists':
+					$lists['paynow_ei_skipped'][] = $order_id;
+					break;
+				case 'busy':
+					$lists['paynow_ei_busy'][] = $order_id;
+					break;
+				case 'unknown':
+					$lists['paynow_ei_unknown'][] = $order_id;
+					break;
+				default:
+					$lists['paynow_ei_failed'][] = $order_id;
+					$error                       = '' === $error ? $result['message'] : $error;
 			}
 		}
 
-		$redirect_to = add_query_arg( 'issued_orders', 0, $redirect_to );
-		return $redirect_to;
+		$args = [ 'issued_orders' => $issued ];
+		if ( '' !== $error ) {
+			$args['issue_invoice_error'] = rawurlencode( mb_substr( $error, 0, 200 ) );
+		}
+		foreach ( array_filter( $lists ) as $key => $order_ids ) {
+			// 只帶前 50 筆，避免網址過長；總數另外帶。
+			$args[ $key ] = count( $order_ids ) . ':' . implode( '.', array_slice( $order_ids, 0, 50 ) );
+		}
+		return add_query_arg( $args, $redirect_to );
+	}
+
+	/**
+	 * 批次開立後要列出訂單的結果：網址參數 => 說明
+	 *
+	 * @return array<string,string>
+	 */
+	private static function get_bulk_notices(): array {
+		return [
+			/* translators: 1: 訂單數 2: 訂單編號 */
+			'paynow_ei_skipped' => __( '%1$d 張訂單已經開立過發票，已跳過：%2$s', 'woomp' ),
+			/* translators: 1: 訂單數 2: 訂單編號 */
+			'paynow_ei_failed'  => __( '%1$d 張訂單開立失敗，原因請看訂單備註：%2$s', 'woomp' ),
+			/* translators: 1: 訂單數 2: 訂單編號 */
+			'paynow_ei_unknown' => __( '%1$d 張訂單開立結果不明，沒有重複送出，處理方式請看訂單備註：%2$s', 'woomp' ),
+			/* translators: 1: 訂單數 2: 訂單編號 */
+			'paynow_ei_busy'    => __( '%1$d 張訂單正由另一個操作處理發票，這次沒有送出：%2$s', 'woomp' ),
+			/* translators: 1: 訂單數 2: 訂單編號 */
+			'paynow_ei_stopped' => __( '連續多張結果不明，已停止，%1$d 張訂單還沒有送出：%2$s', 'woomp' ),
+		];
 	}
 
 	function paynow_bulk_action_admin_notice() {
@@ -323,12 +315,26 @@ class Paynow_Einvoice {
 		}
 
 		if ( ! empty( $_REQUEST['issue_invoice_error'] ) ) {
-			$error = $_REQUEST['issue_invoice_error'];
+			$error = esc_html( sanitize_text_field( wp_unslash( $_REQUEST['issue_invoice_error'] ) ) );
 			printf(
 				'<div id="error" class="updated fade">' .
 				'E-Invoice issued failed：%s' . '</div>',
 				$error
 			);
+		}
+
+		foreach ( self::get_bulk_notices() as $key => $text ) {
+			$value = sanitize_text_field( wp_unslash( $_REQUEST[ $key ] ?? '' ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			if ( ! preg_match( '/^(\d+):([\d.]+)$/', $value, $matches ) ) {
+				continue;
+			}
+			$numbers = [];
+			foreach ( array_slice( array_filter( explode( '.', $matches[2] ) ), 0, 50 ) as $order_id ) {
+				$order     = Woomp_Invoice_Permission::can_edit_order( (int) $order_id ) ? wc_get_order( (int) $order_id ) : false;
+				$numbers[] = '#' . ( $order ? $order->get_order_number() : $order_id );
+			}
+			$list = implode( '、', $numbers ) . ( (int) $matches[1] > count( $numbers ) ? '…' : '' );
+			printf( '<div class="notice notice-warning is-dismissible"><p>%s</p></div>', esc_html( sprintf( $text, (int) $matches[1], $list ) ) );
 		}
 	}
 
@@ -345,144 +351,176 @@ class Paynow_Einvoice {
 		}
 
 		$order_id = (int) $_GET['order_id']; // phpcs:ignore
-		$order    = \wc_get_order( $order_id );
-
-		$invoice_no = $order->get_meta( '_paynow_ei_result_invoice_number' );
-
-		$result = $this->cancel_invoice( $invoice_no );
+		$result   = $this->void_order_invoice( $order_id );
 
 		if ( 'S' === $result ) {
-			$order->add_order_note( __( 'Cancel E-Invoice Successfully:', 'paynow-einvoice' ) . $invoice_no );
-			$order->update_meta_data( '_paynow_ei_issued', 'no' );
-			$order->delete_meta_data( '_paynow_ei_result_invoice_number' );
-			$order->delete_meta_data( '_paynow_invoice_url' );
-			$order->save();
-
 			\wp_send_json_success( [ 'order_id' => $order_id ] );
 		} else {
-			$order->add_order_note( __( 'Cancel E-Invoice Failed:', 'paynow-einvoice' ) . $result );
 			\wp_send_json_error( [ 'message' => __( 'Cancel E-Invoice Failed:', 'paynow-einvoice' ) . $result ] );
 		}
 		\wp_die();
 	}
 
+	/**
+	 * 作廢訂單的發票
+	 *
+	 * 和開立共用同一把鎖：舊的作廢請求晚到時，才不會清掉剛重開的發票號碼。
+	 *
+	 * @param int $order_id 訂單 ID.
+	 * @return string 成功為 S，否則為錯誤訊息
+	 */
+	private function void_order_invoice( int $order_id ): string {
+		$order = \wc_get_order( $order_id );
+		if ( ! $order ) {
+			return __( 'Invalid order', 'woomp' );
+		}
 
-	// 開立發票
+		// 資料庫無法鎖定時照舊作廢，不影響重複開立。
+		$lock = $this->issuer->get_lock( $order_id );
+		if ( ! $lock->acquire() && ! $lock->has_failed() ) {
+			return Paynow_Einvoice_Issuer::get_busy_message();
+		}
+
+		try {
+			$order->read_meta_data( true );
+			$invoice_no = $order->get_meta( '_paynow_ei_result_invoice_number' );
+			$result     = $this->cancel_invoice( $invoice_no );
+
+			if ( 'S' === $result ) {
+				$order->add_order_note( __( 'Cancel E-Invoice Successfully:', 'paynow-einvoice' ) . $invoice_no );
+				$order->update_meta_data( '_paynow_ei_issued', 'no' );
+				$order->delete_meta_data( '_paynow_ei_result_invoice_number' );
+				$order->delete_meta_data( '_paynow_invoice_url' );
+				$order->save();
+			} else {
+				$order->add_order_note( __( 'Cancel E-Invoice Failed:', 'paynow-einvoice' ) . esc_html( $result ) );
+			}
+			return $result;
+		} finally {
+			$lock->release();
+		}
+	}
+
+
+	/**
+	 * 直接送出開立，不檢查是否重複。後台與自動開立請用 Paynow_Einvoice_Issuer::issue()
+	 *
+	 * @param array<int> $order_ids 訂單 ID.
+	 * @return array
+	 */
 	private function issue_einvoice( $order_ids ) {
+		$ei_datas = [];
+		foreach ( $order_ids as $order_id ) {
+			$order    = \wc_get_order( $order_id );
+			$ei_datas = $order ? array_merge( $ei_datas, $this->build_invoice_rows( $order ) ) : $ei_datas;
+		}
+		return $this->upload_invoices( $ei_datas );
+	}
 
+	/**
+	 * 組合一張訂單的發票明細
+	 *
+	 * @param \WC_Order $order 訂單.
+	 * @return array<int,array<string,string>> 沒有商品金額時為空陣列
+	 */
+	public function build_invoice_rows( \WC_Order $order ): array {
 		$ei_datas = [];
 
-		foreach ( $order_ids as $order_id ) {
+		if ( ! $order->get_subtotal() ) {
+			return $ei_datas;
+		}
 
-			$order = \wc_get_order( $order_id );
+		$issue_type = $order->get_meta( '_paynow_ei_issue_type' );
+		// $this->pn_write_log( '發行方式：' . $issue_type );
 
-			if ( ! $order ) {
-				continue;
+		// 統一編號，若為個人為空
+		$carrier_type = ''; // 載具類型
+		$carrier_id1  = ''; // 載具明碼
+		$carrier_id2  = ''; // 載具隱碼
+		$love_code    = ''; // 愛心碼
+
+		$buyer_addr = $this->get_buyer_addr( $order );
+
+		if ( $issue_type === 'b2b' ) {
+			$ubn        = $order->get_meta( '_paynow_ei_ubn' );
+			$buyer_name = $order->get_meta( '_paynow_ei_buyer_name' );
+		} elseif ( $issue_type == 'b2c' ) {
+
+			$ubn        = '';
+			$buyer_name = $order->get_billing_last_name() . $order->get_billing_first_name();
+
+			$selected_carrier_type = $order->get_meta( '_paynow_ei_carrier_type' );
+			if ( $selected_carrier_type === 'ei_carrier_type_easycard_code' ) {
+				$carrier_type = '1K0001'; // 悠遊卡
+				$carrier_id1  = $order->get_meta( '_paynow_ei_carrier_num' );
+				$carrier_id2  = $carrier_id1;
+			} elseif ( $selected_carrier_type === 'ei_carrier_type_cdc_code' ) {
+				$carrier_type = 'CQ0001'; // 自然人憑證
+				$carrier_id1  = $order->get_meta( '_paynow_ei_carrier_num' );
+				$carrier_id2  = $carrier_id1;
+			} elseif ( $selected_carrier_type === 'ei_carrier_type_mobile_code' ) {
+				$carrier_type = '3J0002'; // 通用載具
+				$carrier_id1  = $order->get_meta( '_paynow_ei_carrier_num' );
+				$carrier_id2  = $carrier_id1;
+			} elseif ( $selected_carrier_type == '' ) {
+				$carrier_type = '';
 			}
+		} else {
+			// donate
+			$ubn        = '';
+			$buyer_name = $order->get_billing_last_name() . $order->get_billing_first_name();
+			$buyer_addr = '';
+			$love_code  = ( $issue_type == 'donate' ) ? $order->get_meta( '_paynow_ei_donate_org' ) : ''; // 愛心碼
+		}
 
-			$subtotal = $order->get_subtotal();
-			if ( !$subtotal ) {
-				continue;
+		// 1=應稅,2=零稅率,3=免稅,
+		// 9=混合應稅與免稅或零稅率(限收銀機發票無法分辨時使用) =>不支援
+		$tax_type = \get_option( 'wc_settings_tab_tax_type' );
+		if ( $tax_type == '1' ) {
+			$tax_rate = 5;
+		} elseif ( $tax_type == '2' || $tax_type == '3' ) {
+			$tax_rate = 0;
+		}
+
+		$comment = '';
+		$comment = \apply_filters( 'paynow_ei_comment', $comment ); // 發票備註，字數限 25 字。
+
+		$order_items = $order->get_items( [ 'line_item', 'fee', 'shipping' ] );
+		if ( ! is_wp_error( $order_items ) ) {
+			foreach ( $order_items as $item_id => $order_item ) {
+				$qty = ( $order_item->get_type() == 'line_item' ) ? $order_item->get_quantity() : '1';
+
+				$row = [
+
+					'orderno'       => $order->get_order_number(),  // 商店訂單編號
+
+					'buyer_id'      => $ubn, // 統編
+					'buyer_name'    => $buyer_name, // 買受人名稱
+					'buyer_add'     => $buyer_addr, // 若填入代表要寄送紙本發票，不寄送紙本發票請填空，如最前面為 BRING+ 地址則會保留地址資訊但不寄送發票
+					'buyer_phone'   => $order->get_billing_phone(),
+					'buyer_email'   => $order->get_billing_email(),
+
+					'CarrierType'   => $carrier_type,
+					'CarrierID_1'   => $carrier_id1,
+					'CarrierID_2'   => $carrier_id2, // 發票隱碼
+					'LoveCode'      => substr( $love_code, 0, 8 ),
+
+					'Description'   => $order_item->get_name(),
+					'Quantity'      => $qty,
+					'UnitPrice'     => round( ( (float) $order_item->get_total() / $qty ), 2 ),
+					'Amount'        => round( $order_item->get_total() ),
+					'Remark'        => substr( $comment, 0, 25 ),
+
+					'ItemTaxtype'   => $tax_type,
+					'IsPassCustoms' => '', // 1:未經海關出口,2:經海關出口 (零稅率為必填非零稅率發票請留空)
+
+				];
+
+				$ei_datas[] = $this->format_invoice_row( $row, $order, $order_item );
 			}
+		}
 
-			$issue_type = $order->get_meta( '_paynow_ei_issue_type' );
-			// $this->pn_write_log( '發行方式：' . $issue_type );
-
-			// 統一編號，若為個人為空
-			$carrier_type = ''; // 載具類型
-			$carrier_id1  = ''; // 載具明碼
-			$carrier_id2  = ''; // 載具隱碼
-			$love_code    = ''; // 愛心碼
-
-			$buyer_addr = $this->get_buyer_addr( $order );
-
-			if ( $issue_type === 'b2b' ) {
-				$ubn        = $order->get_meta( '_paynow_ei_ubn' );
-				$buyer_name = $order->get_meta( '_paynow_ei_buyer_name' );
-			} elseif ( $issue_type == 'b2c' ) {
-
-				$ubn        = '';
-				$buyer_name = $order->get_billing_last_name() . $order->get_billing_first_name();
-
-				$selected_carrier_type = $order->get_meta( '_paynow_ei_carrier_type' );
-				if ( $selected_carrier_type === 'ei_carrier_type_easycard_code' ) {
-					$carrier_type = '1K0001'; // 悠遊卡
-					$carrier_id1  = $order->get_meta( '_paynow_ei_carrier_num' );
-					$carrier_id2  = $carrier_id1;
-				} elseif ( $selected_carrier_type === 'ei_carrier_type_cdc_code' ) {
-					$carrier_type = 'CQ0001'; // 自然人憑證
-					$carrier_id1  = $order->get_meta( '_paynow_ei_carrier_num' );
-					$carrier_id2  = $carrier_id1;
-				} elseif ( $selected_carrier_type === 'ei_carrier_type_mobile_code' ) {
-					$carrier_type = '3J0002'; // 通用載具
-					$carrier_id1  = $order->get_meta( '_paynow_ei_carrier_num' );
-					$carrier_id2  = $carrier_id1;
-				} elseif ( $selected_carrier_type == '' ) {
-					$carrier_type = '';
-				}
-			} else {
-				// donate
-				$ubn        = '';
-				$buyer_name = $order->get_billing_last_name() . $order->get_billing_first_name();
-				$buyer_addr = '';
-				$love_code  = ( $issue_type == 'donate' ) ? $order->get_meta( '_paynow_ei_donate_org' ) : ''; // 愛心碼
-			}
-
-			// 1=應稅,2=零稅率,3=免稅,
-			// 9=混合應稅與免稅或零稅率(限收銀機發票無法分辨時使用) =>不支援
-			$tax_type = \get_option( 'wc_settings_tab_tax_type' );
-			if ( $tax_type == '1' ) {
-				$tax_rate = 5;
-			} elseif ( $tax_type == '2' || $tax_type == '3' ) {
-				$tax_rate = 0;
-			}
-
-			$comment = '';
-			$comment = \apply_filters( 'paynow_ei_comment', $comment ); // 發票備註，字數限 25 字。
-
-			$order_items = $order->get_items( [ 'line_item', 'fee', 'shipping' ] );
-			if ( ! is_wp_error( $order_items ) ) {
-				foreach ( $order_items as $item_id => $order_item ) {
-					$qty = ( $order_item->get_type() == 'line_item' ) ? $order_item->get_quantity() : '1';
-
-					$row = [
-
-						'orderno'       => $order->get_order_number(),  // 商店訂單編號
-
-						'buyer_id'      => $ubn, // 統編
-						'buyer_name'    => $buyer_name, // 買受人名稱
-						'buyer_add'     => $buyer_addr, // 若填入代表要寄送紙本發票，不寄送紙本發票請填空，如最前面為 BRING+ 地址則會保留地址資訊但不寄送發票
-						'buyer_phone'   => $order->get_billing_phone(),
-						'buyer_email'   => $order->get_billing_email(),
-
-						'CarrierType'   => $carrier_type,
-						'CarrierID_1'   => $carrier_id1,
-						'CarrierID_2'   => $carrier_id2, // 發票隱碼
-						'LoveCode'      => substr( $love_code, 0, 8 ),
-
-						'Description'   => $order_item->get_name(),
-						'Quantity'      => $qty,
-						'UnitPrice'     => round( ( (float) $order_item->get_total() / $qty ), 2 ),
-						'Amount'        => round( $order_item->get_total() ),
-						'Remark'        => substr( $comment, 0, 25 ),
-
-						'ItemTaxtype'   => $tax_type,
-						'IsPassCustoms' => '', // 1:未經海關出口,2:經海關出口 (零稅率為必填非零稅率發票請留空)
-
-					];
-
-					$ei_datas[] = $this->format_invoice_row( $row, $order, $order_item );
-				}
-			}
-		} //endforeach
-
-		// $this->pn_write_log( '===>ei_datas' );
-		// $this->pn_write_log( $ei_datas );
-
-		$result = $this->do_issue( $ei_datas );
-		// $this->pn_write_log( $result );
-
-		return $result;
+		return $ei_datas;
 	}
 
 	/**
@@ -521,6 +559,8 @@ class Paynow_Einvoice {
 				'headers'   => [ 'Content-Type' => 'application/soap+xml; charset=utf-8; action="' . $ns . $method . '"' ],
 				'body'      => $envelope,
 				'sslverify' => false,
+				// 轉址會重新計時；開立加查詢的總等待時間要比發票鎖短。
+				'redirection' => 0,
 			]
 		);
 
@@ -550,43 +590,67 @@ class Paynow_Einvoice {
 		return $obj;
 	}
 
-	private function do_issue( $ei_datas ) {
-		$str = $this->build_invoice_str( $ei_datas );
-		// $this->pn_write_log( 'csvStr:' . $str );
+	/**
+	 * 呼叫 PayNow API 並回傳字串結果
+	 *
+	 * @param string               $method API 名稱.
+	 * @param array<string,string> $params 商家帳號以外的參數.
+	 * @return string
+	 * @throws \Exception 連線失敗或回應無法解析.
+	 */
+	public function call_api( string $method, array $params ): string {
+		return trim( $this->pn_soap_post( $method, [ 'mem_cid' => $this->mem_cid ] + $params )->{$method . 'Result'} );
+	}
 
-		$encoded_s = urlencode( base64_encode( $str ) );
+	/**
+	 * 檢查明細的訂單編號是否已經開立過
+	 *
+	 * @param array $rows build_invoice_rows() 的結果.
+	 * @return string S_ 開頭代表沒有開立過
+	 * @throws \Exception 連線失敗或回應無法解析.
+	 */
+	public function check_invoices( array $rows ): string {
+		return $this->call_api( 'Invoice_PatchData_Check', $this->get_upload_params( $rows ) );
+	}
 
-		$param_ary = [
-			'mem_cid'      => $this->mem_cid,
-			'mem_password' => $this->mem_password,
-			'csvStr'       => $encoded_s,
+	/**
+	 * 上傳並開立發票
+	 *
+	 * @param array $rows build_invoice_rows() 的結果.
+	 * @return array{0:string,invoices?:array<string,string>} 第一個元素為 PayNow 的回應，invoices 為訂單編號 => 發票號碼
+	 * @throws \Exception 連線失敗或回應無法解析.
+	 */
+	public function upload_invoices( array $rows ): array {
+		$result = $this->call_api( 'UploadInvoice_Patch', $this->get_upload_params( $rows ) );
+		if ( 0 !== strpos( $result, 'S_' ) ) {
+			return [ $result ];
+		}
+
+		// 格式：S_筆數,訂單編號_發票號碼,…（訂單編號本身可能有底線）
+		$response = [
+			$result,
+			'invoices' => [],
 		];
-
-		// $this->pn_write_log( $param_ary );
-		try {
-			$aryResult = $this->pn_soap_post( 'UploadInvoice_Patch', $param_ary );
-		} catch ( \Exception $e ) {
-			// 維持既有失敗契約：回傳單元素陣列，由批次處理器顯示錯誤訊息。
-			return [ 'F_' . $e->getMessage() ];
-		}
-		// $this->pn_write_log( '====>UploadInvoice_Patch' );
-		// $this->pn_write_log( $aryResult );
-		$result = $aryResult->UploadInvoice_PatchResult;
-
-		if ( strpos( $result, 'S_' ) === 0 ) {
-			$first_comma_pos = strpos( $result, ',' );
-			$invoice_result  = substr( $result, $first_comma_pos + 1, strlen( $result ) );
-			$response[0]     = 'S_';
-			$invoices        = explode( ',', $invoice_result );
-			foreach ( $invoices as $invoice ) {
-				$invoice_data                             = explode( '_', $invoice );
-				$response['invoices'][ $invoice_data[0] ] = $invoice_data[1];
+		foreach ( array_slice( explode( ',', $result ), 1 ) as $invoice ) {
+			$position = strrpos( $invoice, '_' );
+			if ( false !== $position ) {
+				$response['invoices'][ trim( substr( $invoice, 0, $position ) ) ] = trim( substr( $invoice, $position + 1 ) );
 			}
-		} else {
-			$response = [ $result ];
 		}
-
 		return $response;
+	}
+
+	/**
+	 * 上傳明細共用的參數
+	 *
+	 * @param array $rows build_invoice_rows() 的結果.
+	 * @return array<string,string>
+	 */
+	private function get_upload_params( array $rows ): array {
+		return [
+			'mem_password' => $this->mem_password,
+			'csvStr'       => urlencode( base64_encode( $this->build_invoice_str( $rows ) ) ),
+		];
 	}
 
 	/**
@@ -1282,6 +1346,11 @@ class Paynow_Einvoice {
 		 * core plugin.
 		 */
 		require_once plugin_dir_path( __DIR__ ) . 'includes/class-paynow-einvoice-loader.php';
+
+		/**
+		 * 防重複開立
+		 */
+		require_once plugin_dir_path( __DIR__ ) . 'includes/class-paynow-einvoice-issuer.php';
 
 		/**
 		 * The class responsible for defining internationalization functionality

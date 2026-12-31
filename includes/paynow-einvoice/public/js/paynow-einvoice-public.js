@@ -80,6 +80,11 @@
 					$(`#${field}`).on(
 						'change',
 						() => {
+							// 後台沒有發票資料的訂閱：只選了載具時，發票類型一併改成個人發票，否則載具不會生效
+							const $issueType = $('#paynow_ei_issue_type');
+							if (field === this.fieldsEnum.carrierType && $(`#${field}`).val() && $issueType.val() === '') {
+								$issueType.val('b2c');
+							}
 							this[`${field}`] = $(`#${field}`).val();
 						}
 					);

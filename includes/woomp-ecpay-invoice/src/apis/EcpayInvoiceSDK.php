@@ -552,6 +552,13 @@ if ( ! class_exists( 'ecpayResponse' ) ) {
 if ( ! class_exists( 'ECPay_INVOICE' ) ) {
 	class ECPay_INVOICE {
 
+		/**
+		 * 最近一次檢查發現的錯誤
+		 *
+		 * @var string[]
+		 */
+		public static $last_errors = [];
+
 		// 所需參數
 		public $parameters = [
 			'TimeStamp'          => '',
@@ -1048,9 +1055,8 @@ if ( ! class_exists( 'ECPay_INVOICE' ) ) {
 				}
 			}
 
-			if ( sizeof( $arErrors ) > 0 ) {
-				// return implode(',',$arErrors);
-			}
+			// 不在這裡擋下，由綠界判斷。綠界退回時才用來說明原因（EcpayInvoiceErrors）
+			self::$last_errors = $arErrors;
 
 			// 刪除items
 			unset( $arParameters['Items'] );

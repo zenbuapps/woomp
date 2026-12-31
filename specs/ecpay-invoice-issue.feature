@@ -160,3 +160,11 @@ Feature: 綠界電子發票開立
       When 處理回傳結果
       Then 訂單備註寫入「Invoice issue faild」含錯誤訊息
       And 不更新 _ecpay_invoice_status
+
+    Scenario: 開立失敗時說明原因
+      Given 發票資料或綠界設定有多個錯誤
+      When 店家在訂單頁或訂單列表按「開立發票」
+      Then 提示視窗用中文列出全部原因，不含 HTML 標籤
+      And 訂單備註寫入相同的原因，內容經過跳脫
+      When 批次改訂單狀態觸發自動開立
+      Then 每張失敗的訂單備註都寫入原因

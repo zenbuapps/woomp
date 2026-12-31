@@ -62,6 +62,7 @@
 			<file>integration/SubscriptionV3TokenBindingTest.php</file>
 			<file>integration/SubscriptionV3AuthorizationReleaseTest.php</file>
 			<file>integration/PayuniV1SubscriptionTokenBindingTest.php</file>
+			<file>integration/SubscriptionReactivationDatesTest.php</file>
 		</testsuite>
 	</testsuites>
 </phpunit>

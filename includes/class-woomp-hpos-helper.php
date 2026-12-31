@@ -119,4 +119,21 @@ final class Woomp_HPOS_Helper {
 
 		return false;
 	}
+
+	/**
+	 * 目前正在 HPOS 編輯頁編輯的訂單或訂閱 ID
+	 *
+	 * 傳統編輯頁（post.php）、訂單列表、新增訂單都回傳 0。
+	 *
+	 * @return int
+	 */
+	public static function get_editing_order_id() {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended
+		$page   = sanitize_text_field( wp_unslash( $_GET['page'] ?? '' ) );
+		$action = sanitize_text_field( wp_unslash( $_GET['action'] ?? '' ) );
+		$id     = $_GET['id'] ?? 0; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		// phpcs:enable
+		$is_edit = in_array( $page, [ 'wc-orders', 'wc-orders--shop_subscription' ], true ) && 'edit' === $action;
+		return $is_edit && is_scalar( $id ) ? absint( $id ) : 0;
+	}
 }

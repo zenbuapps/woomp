@@ -566,6 +566,7 @@ Table order_meta_ezpay_invoice [note: 'ezPay 藍新電子發票訂單 Meta'] {
   _ezpay_invoice_number varchar [note: '發票號碼']
   _ezpay_invoice_status varchar [note: '發票狀態（0=未開/1=已開）']
   _ezpay_invoice_result text [note: '開立結果（成功時為結果資料，失敗時為錯誤訊息）']
+  _woomp_ezpay_invoice_attempts text [note: '每次送出開立的紀錄（自訂編號 → order_id/status/time/amount/merchant_id/production），送出前寫入']
 
   Note: '''
     _ezpay_invoice_data 陣列結構同 ECPay，包含：

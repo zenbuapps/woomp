@@ -22,6 +22,10 @@ class Admin {
 		// 訂單儲存（HPOS 相容）
 		add_action( 'woocommerce_process_shop_order_meta', [ $class, 'update_invoice_data_hpos' ], 10, 2 );
 
+		// 上次開立結果不明時，讓店家確認後重新開立
+		add_filter( 'woocommerce_order_actions', [ $class, 'add_confirm_reissue_action' ], 10, 2 );
+		add_action( 'woocommerce_order_action_woomp_ezpay_confirm_reissue', [ $class, 'confirm_reissue' ] );
+
 		if ( 'auto' === get_option( 'wc_woomp_ezpay_invoice_issue_mode' ) ) {
 			$invoice_issue_at = str_replace( 'wc-', '', get_option( 'wc_woomp_ezpay_invoice_issue_at' ) );
 			add_action( 'woocommerce_order_status_' . $invoice_issue_at, [ $class, 'issue_invoice' ], 10, 1 );
@@ -59,14 +63,15 @@ class Admin {
 	}
 
 	public function shop_order_column( $column, $post_id ) {
-		$order = wc_get_order( $post_id );
-		if ( 'wmp_invoice_no' === $column && '0' !== $order->get_total() ) {
+		// HPOS 列表傳入的是訂單物件，不是 ID。
+		$order = 'wmp_invoice_no' === $column ? wc_get_order( $post_id ) : false;
+		if ( $order && '0' !== $order->get_total() ) {
 
 			if ( ! empty( $order->get_meta( '_ezpay_invoice_number' ) ) ) {
 				echo esc_html( $order->get_meta( '_ezpay_invoice_number' ) );
-				echo '<br><button type="button" class="button btnInvalidInvoiceEzPay" value="' . esc_attr( $post_id ) . '">' . __( 'Invalid invoice', 'woomp' ) . '</button>';
+				echo '<br><button type="button" class="button btnInvalidInvoiceEzPay" value="' . esc_attr( $order->get_id() ) . '">' . __( 'Invalid invoice', 'woomp' ) . '</button>';
 			} else {
-				echo '<button type="button" class="button btnGenerateInvoiceEzPay" value="' . esc_attr( $post_id ) . '">' . __( 'Generate invoice', 'woomp' ) . '</button>';
+				echo '<button type="button" class="button btnGenerateInvoiceEzPay" value="' . esc_attr( $order->get_id() ) . '">' . __( 'Generate invoice', 'woomp' ) . '</button>';
 			}
 		}
 	}
@@ -134,6 +139,32 @@ class Admin {
 
 		if ( $order->get_meta( '_ezpay_invoice_status' ) === '0' || $order->get_meta( '_ezpay_invoice_number' ) === '' ) {
 			$this->get_handler()->generate_invoice( $order_id );
+		}
+	}
+
+	/**
+	 * 有結果不明的開立紀錄、且還沒有發票時，訂單動作才出現「確認沒有開立，重新開立」
+	 *
+	 * @param array          $actions 訂單動作.
+	 * @param \WC_Order|null $order   訂單.
+	 * @return array
+	 */
+	public function add_confirm_reissue_action( $actions, $order = null ) {
+		if ( $order instanceof \WC_Order && empty( $order->get_meta( '_ezpay_invoice_number' ) ) && EzPayInvoiceHandler::has_unknown_attempt( $order ) ) {
+			$actions['woomp_ezpay_confirm_reissue'] = EzPayInvoiceHandler::get_confirm_label();
+		}
+		return $actions;
+	}
+
+	/**
+	 * 店家確認沒有開立，重新開立發票
+	 *
+	 * @param \WC_Order $order 訂單.
+	 * @return void
+	 */
+	public function confirm_reissue( $order ): void {
+		if ( \Woomp_Invoice_Permission::can_edit_order( $order->get_id() ) ) {
+			$this->get_handler()->reissue_after_confirm( $order->get_id() );
 		}
 	}
 

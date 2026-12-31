@@ -5,7 +5,7 @@
  * Start at version 1.0.0 and use SemVer - https://semver.org
  * Rename this for your plugin and update it as you release new versions.
  */
-define( 'WOOMP_VERSION', '3.5.41' );
+define( 'WOOMP_VERSION', '3.5.42' );
 define( 'WOOMP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'WOOMP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WOOMP_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );
@@ -270,6 +270,13 @@ if ( ! defined( 'PAYNOW_SHIPPING_PLUGIN_URL' ) && 'yes' === get_option( 'wc_woom
 
 	add_action( 'plugins_loaded', 'run_paynow_shipping' );
 }
+
+/**
+ * 引入電子發票權限檢查與防重複開立
+ */
+require_once WOOMP_PLUGIN_DIR . 'includes/class-woomp-invoice-permission.php';
+require_once WOOMP_PLUGIN_DIR . 'includes/class-woomp-invoice-issuer.php';
+require_once WOOMP_PLUGIN_DIR . 'includes/class-woomp-invoice-data.php';
 
 /**
  * 引入 paynow-invoice

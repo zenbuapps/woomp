@@ -152,6 +152,20 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 
 綠界在明細加總和 `SalesAmount` 對不上時會回 `RtnCode 1200031`。`EcpayInvoiceHandler::build_invoice_items()` 的商品、運費、費用都列**含稅**金額，折扣行**不自己重算稅額**，一律用「訂單總額 − 已列出的明細」的差額（issue #137：以前用 `get_total_tax()` 算，那是折扣後的稅，而且含運費稅，只在 WC 沒開稅金時才剛好對）。多數台灣商店沒開 WC 稅金，所以稅相關的 bug 平常看不到，測試要開稅金才測得出來（`EcpayInvoiceItemsTest`）。
 
+### 綠界作廢發票：備註是 HTML，提示視窗是純文字
+
+`EcpayInvoiceHandler::invalid_invoice()` 回傳訂單備註用的 HTML，綠界回傳的文字先 `esc_html()`。後台提示視窗是 `alert()`，只能顯示純文字，所以由 `Ajax::to_plain_text()` 轉換後才送出；不可改成把這段 HTML 直接插進頁面。測試見 `EcpayInvoiceVoidMessageTest`。
+
+### 綠界發票失敗原因：列出全部、視窗是純文字、備註要跳脫
+
+原因都由 `EcpayInvoiceErrors` 處理：`translate()` 把 SDK 的英文錯誤（多個用 `<br>` 串接）逐一轉成中文，沒有對應的保留原文；`to_text()` 給提示視窗，`to_html()` 給訂單備註。
+
+- **不可把 `WP_Error` 直接交給 `wp_send_json_success()`**：物件會變成 `{"errors":…}`，視窗只顯示「errors」。
+- 送出前就停止的錯誤（沒填商家編號、HashKey、HashIV）也要寫訂單備註：批次改狀態觸發自動開立時沒有視窗，備註是唯一看得到原因的地方。綠界沒有「批次開立發票」的批次操作。
+- SDK 的 `ECPay_INVOICE::check_extend_string()` 檢查統編、電話、載具等欄位後**不會擋下**（2022 年起就這樣），照舊送給綠界判斷；改成擋下會讓原本開得出來的訂單開不出來。檢查結果存在 `$last_errors`，綠界退回時（一次只說一個原因）才用來列出全部問題，而且只列 `REASONS` 有對應說明的。
+
+測試見 `EcpayInvoiceErrorMessageTest`。
+
 ### 綠界電子發票：續訂／排程中改背景開立（issue #190）
 
 訂閱續扣在 Action Scheduler 動作裡跑，訂單轉狀態時同步連綠界開票，加上同一個動作裡的其他工作，容易超過 AS 的 300 秒上限，扣款成功卻被標「失敗」。`WOOMPECPAYINVOICE\ShopOrder\Admin::issue_invoice()`（仍掛在 `woocommerce_order_status_{開立時機}`）遇到**續訂單**（`wcs_order_contains_renewal()`）、`wp_doing_cron()`、或正在執行 AS 動作時，改排 `woomp_ecpay_issue_invoice_async`（群組 `woomp`，參數 `[訂單ID]`），由 `issue_invoice_now()` 實際開票；前台結帳、後台手動改狀態照舊當下開票。
@@ -173,11 +187,45 @@ PayNow 物流回呼的規格文件在商家後台內，對外查不到，是否�
 
 `_ezpay_invoice_status` 在 issue #148 修正前從未被寫入，正式站的舊訂單只有 `_ezpay_invoice_number`。所以 `Admin::invalid_invoice()`（自動作廢）一律看**發票號碼是否為空**，不看狀態欄位。狀態欄位現在仍會寫入（開立成功 `'1'`；作廢成功或 `LIB10005` 為 `'0'`），用來和 `specs/` 對齊，但流程不依賴它。作廢失敗時 `EzPayInvoiceHandler::invalid_invoice()` 回傳 ezPay 的錯誤訊息。測試透過 `woomp_ezpay_invoice_handler` filter 加上 `new EzPayInvoiceHandler( $fake )` 注入假 API（ezPay 套件用 Guzzle，`pre_http_request` 攔不到），見 `EzpayInvoiceAutoVoidTest`。
 
+### ezPay 電子發票不重複開立（issue #202）
+
+自動與手動開立都走 `EzPayInvoiceHandler::generate_invoice()`，保護在這裡，不在呼叫端：
+
+- **鎖**：`InvoiceLock`（options `woomp_ezpay_invoice_lock_{訂單ID}`，`INSERT IGNORE`，180 秒，每次連線 ezPay 前延長）。有效時間必須大於 `EzPayClient` 最長的等待時間。行程中止殘留的鎖，過期一天後由別張訂單開立時順手刪除。不用 `GET_LOCK()`：叢集、連線代理不支援，斷線重連會默默失去鎖。拿不到鎖就不送；資料庫出錯也不送並寫訂單備註。作廢共用同一把鎖。
+- **連線用 `EzPayClient`**，不直接用套件的 `EzpayInvoice`：套件沒有逾時，等待超過鎖的有效時間就會重複開立。逾時 60 秒、最多跟隨一次轉址，回應不是 ezPay 格式就丟例外。保護不放在 vendor，套件重裝也不受影響。
+- **拿到鎖後直接讀資料庫**（`read_state()`，HPOS 讀 `wc_orders_meta`、否則讀 `postmeta`），不可改用 `WC_Order` 或快取判斷有沒有發票。
+- **送出前先存紀錄**：`_woomp_ezpay_invoice_attempts`（自訂編號 → 狀態、時間、金額、商店代號、環境、訂單 ID），確認寫進資料庫才送。沒有明確結果（逾時、非 ezPay 格式、`KEY10014`／`INV10021`／`NOR10001`）就用 `invoice_search`（`SearchType=1`）查同一個編號：已開立就補記；查不出來標 `unknown` 並停止。
+- **下次開立先查清楚** `sending`／`unknown` 的紀錄。只有 `INV20006`（查無發票資料）且送出超過 180 秒才算「確定沒有開立」，其他錯誤碼一律當結果不明。商店代號換過就無法查詢，也算不明。店家可用訂單動作 `woomp_ezpay_confirm_reissue` 解除，解除時仍會先查一次。
+- **自訂編號不可改成固定值**：多個網站會共用同一個 ezPay 商店，固定編號會互撞，查回別站的發票。格式維持 `{前綴}{訂單ID}_{時間}`；超過 20 字時改用 36 進位時間並縮短前綴，不可從尾端截斷。
+- 測試見 `EzpayInvoiceDuplicateTest`；兩個真實行程同時開立用 `wp eval-file tests/standalone/ezpay-invoice-concurrency.php`（只在測試站跑）。
+
+### 綠界、PayNow 電子發票不重複開立
+
+自動、手動、批次、背景開立都走 `Woomp_Invoice_Issuer::issue()`（`includes/class-woomp-invoice-issuer.php`），流程與 ezPay 相同：每張訂單一把鎖（共用 `InvoiceLock`）、拿到鎖後直接讀資料庫、送出前先存紀錄（`_woomp_{ecpay|paynow}_invoice_attempts`）、沒有明確結果就查詢，查不出來標 `unknown` 並停止，由訂單動作 `woomp_{ecpay|paynow}_confirm_reissue` 解除。作廢共用同一把鎖。各家只實作組資料、送出、查詢：
+
+- **綠界**（`EcpayInvoiceIssuer`）：用 `Query/Issue` 查 `RelateNumber`，要比對編號與金額，`IIS_Invalid_Status=1` 是已作廢，`1000002` 才是確定沒有。同一編號重複送會回 `5070357` 且不會多開，所以確定沒有開立時**沿用同一個編號**重送，不必等待。以上與「錯誤回應是 HTTP 500 加上 `RtnCode`」都在測試平台實測過。
+- **綠界一律用 `ECPay_Woo_EcpayInvoice`**，不可直接用 SDK 的 `EcpayInvoice`：SDK 的 curl 沒有逾時，等待超過鎖的有效時間就會重複開立。
+- **PayNow**（`Paynow_Einvoice_Issuer`）：自訂編號固定是訂單編號（`get_order_number()`，不是訂單 ID）。官方手冊 V1.5 沒寫重複編號的行為，所以一律查詢：`Check_invoiceOrder` 找號碼 → `Invoice_Info` 確認有效且金額相符才補記；`Invoice_PatchData_Check` 回 `S_` 且送出超過 180 秒才算沒有開立。沒有測試帳號，尚未對真正的 PayNow 實測。
+- 有效發票的判斷：綠界看號碼非空且狀態不是 `0`；PayNow 看 `_paynow_ei_issued` 為 `yes`，或有號碼且狀態不是 `no`。
+- PayNow 批次逐筆開立，跳過已開立的並在通知列出；連續 3 張結果不明就停止。
+- 測試見 `InvoiceDuplicateTest`（假平台 `tests/phpunit/support/FakeInvoicePlatform.php`）；真實行程並行用 `wp eval-file tests/standalone/invoice-concurrency.php`（只在測試站跑）。
+
+### ezPay、綠界發票後台操作（HPOS、列表開立）
+
+- HPOS 列表的欄位 callback 收到的是 **`WC_Order` 物件**，不是 ID；按鈕的 value 一律用 `$order->get_id()`。
+- 訂單編輯頁的發票區塊在 `Field::set_metabox()`（`current_screen`）。HPOS 用 `Woomp_HPOS_Helper::get_editing_order_id()` 判斷，直接 `add_meta_box()`；**不可用 `ODS\Metabox`**，它的 `save()` 依賴全域 `$post`。傳統編輯頁維持用套件。
+- 訂單列表沒有發票欄位，JS 只送訂單 ID。伺服器端由 `Woomp_Invoice_Data::merge()` 決定怎麼更新：沒有送類型就保留客人結帳填的資料，訂單沒有資料才寫入預設值；換了類型就清空其他類型的欄位（綠界看到統編就會開成公司發票）。舊版綠界外掛的資料，從列表開立時先用 `Admin::convert_legacy_invoice_data()` 轉換。
+- 測試見 `InvoiceAdminHposTest`。
+
 ### PayNow 電子發票不送買家地址
 
 外掛不寄紙本發票，`Paynow_Einvoice::get_buyer_addr()` 預設回傳空字串（issue #150；以前送 `BRING` + 帳單地址，只是讓 PayNow 多存一份個資）。需要時用 `paynow_ei_send_buyer_address` filter 回 true 恢復。每列明細送出前經 `paynow_ei_invoice_data` filter（`$data, $order, $order_item`，值不含 `'` 前綴）；PayNow 的 csvStr **依位置解析**，`format_invoice_row()` 固定 17 欄的順序，filter 移除的欄位送空值、多加的忽略，逗號／換行換成空白。測試見 `PaynowEinvoiceBuyerDataTest`（攔 `pre_http_request` 解 csvStr）。
 
 設定「只傳開立發票必要欄位」（`wc_settings_tab_paynow_einvoice_minimal_buyer_data`，預設關閉，issue #159）開啟時，`buyer_phone`、`buyer_add` 在 filter 之後一律清空，優先於上面兩個 filter；判斷用 `Paynow_Einvoice::is_minimal_buyer_data()`。**站主實際看到的設定頁是 `Woomp_Setting_Invoice` 的「立吉富」區段**，`WC_Settings_Tab_PayNow_EInvoice`（`woocommerce_get_settings_pages` 那行被註解掉）沒有被載入，只改它站主看不到；兩邊選項 ID 相同，新增設定兩邊都要加。
+
+### 電子發票後台操作要檢查訂單權限
+
+`Woomp_Invoice_Permission`（`includes/class-woomp-invoice-permission.php`）在八個發票 AJAX（綠界、ezPay、PayNow）的 callback 之前（priority 1）檢查權限；新增發票 AJAX 要加進 `AJAX_ACTIONS`，批次與其他後台入口呼叫 `can_edit_order()`。只有 nonce 不夠：發票 nonce 在每個後台頁面都有，投稿者、作者也拿得到。**HPOS 不可只檢查 `edit_shop_order`**：佔位文章 `shop_order_placehold` 套用一般文章權限，會放行「編輯」角色、擋掉只有訂單權限的自訂角色，所以改查 `edit_shop_orders` + `edit_others_shop_orders`。自動開立、排程、金流回呼不經過這裡。測試見 `InvoicePermissionTest`。
 
 ### 結帳驗證不可依賴動態 `required`
 
@@ -241,6 +289,24 @@ V1（`payuni-credit-subscription`）以前付款成功只把卡設成預設，�
 - **續扣找卡**（`Request::find_renewal_card_token()`）：訂閱 `_payuni_v1_bound_token_id` 綁定的卡（同客人、V1 閘道）→ V1 閘道內的預設卡 → 最新一筆 V1 卡。沒有新 key 的舊訂閱從第 2 層開始，與以前相同；唯一差別是「cwtpfw 與 V1 都是預設」時改用 V1 預設卡（以前落到最新一筆）。
 - 沒有 WCS 時 `get_card_hash()` 照舊回空字串、綁訂閱略過。測試見 `PayuniV1SubscriptionTokenBindingTest`（含 WCS 排程續扣 hook 送出的 CreditHash 解密比對）。
 
+### 已取消的訂閱改回啟用中要補回日期（issue #222）
+
+WCS 不允許「已取消 → 啟用中」，是好用版用 `woocommerce_can_subscription_be_updated_to_active` 放行的，所以日期也要自己還原（`ReactivationSchedule`，`admin/resources/shop_subscription/`）。WCS 取消時會刪掉下次付款日與試用結束日，並把結束日期改成取消當下。
+
+- **取消前先記日期**：`woocommerce_subscription_pre_update_status`，從 active／on-hold／pending 轉到 cancelled／pending-cancel 時存 `_woomp_dates_before_cancellation`（UTC）；`ended` 是 WCS 會寫入的結束日期，用來判斷取消後有沒有人改過。待取消 → 已取消只更新 `ended`。已取消 → 待取消（取消後款項才入帳）改記新的付款日，但到期日沿用舊紀錄：WCS 會先把結束日期清成 0，那不是無期限；試用結束日也沿用。**取消當下試用還沒結束的**，WCS 重算時沒算到試用、會提早扣款，正確的首次扣款日又無法確定（WCS 正常情況會依入帳時間把試用往後延），所以付款日不填，紀錄帶 `reason => paid_in_trial`。恢復成功、或用 WCS 原本功能從待取消恢復後就刪，不複製到續訂單。寫入用「先刪再 `add_meta_data()`」，`update_meta_data()` 對已從資料庫刪掉的那筆會寫不進去。
+- **已指定的日期優先於紀錄**（`get_dates()`）：恢復前（`update_dates()`、REST）或恢復事件中（`cancelled_to_active`，含用另一個物件改的）指定的日期照指定的，一律以重新從資料庫讀出的值判斷。日期沒變又沒有提醒時不寫備註。
+- **下次付款日**：原本的付款日在 2 小時以後就沿用；否則用 WCS 的 `calculate_date( 'next_payment' )`，從最後一次付款照週期往後推到 2 小時以後（試用後首期、同步扣款從原本的付款日推）。取消期間跨過的付款日不補扣。
+- **在 clone 上計算**，算出未來的日期才 `update_dates()`。過去的付款日不可寫進正式的訂閱，以免被排程後立刻扣款。WCS 的 `set_*_date()` 不轉型，要傳 `WC_DateTime`。
+- **沒有紀錄的（更新前就取消）一律不推算付款日**，由管理員填：提前續訂、店家手動延後、商品後來改期數都算不出來，推算會提早扣款。到期日只有 WCS 存的 `end_date_pre_cancellation` 可信時才補（經過待取消、不早於取消日期、不是取消後才入帳）；不可信就保留取消時的結束日期並在提醒寫明，不可清成無期限。
+- **算不出來就不填**：到期日已過、到期日前沒有下一期、2 小時內、沒有紀錄。原因存 `_woomp_reactivated_without_next_payment`，編輯頁提醒到管理員填好；下次付款日填成未來的日期時由 `forget_missing_reason()`（`woocommerce_subscription_date_updated`）刪掉，否則日後扣完最後一期會誤報。付款日無法確定的（`UNSURE_REASONS`）在管理員填好前再取消、恢復，原因會跟著紀錄走，仍不推算。付款日由金流端控制的只提醒一次：管理員在列表恢復時當場提醒；其他情況（客人自己恢復、編輯頁送出）存 `_woomp_reactivated_notice_once`，編輯頁顯示一次就刪。取消日期一定清掉，否則管理員改日期會被 WCS 擋下。
+- **已有重新訂購的訂閱**（`_woomp_reactivated_with_resubscribe`）：備註與編輯頁寫明兩筆都可能扣款，其中一筆停掉後就不再提醒。兩個方向都查：由這筆重新訂購出去的，以及這筆是從哪一筆重新訂購來的；提醒出現在被恢復的那一筆。
+- **傳統訂單表開同步時**，WC 不會把刪除的 meta 同步到 HPOS，`save_records()` 會另外刪掉那邊的紀錄。
+- **備註只寫存檔後重新讀出的值**，和要寫入的不同就當成補回失敗。重讀前要先 `clear_cached_data()`：WCS 5.9.1 在 HPOS 下只寫日期時不清快取，會讀到舊值。
+- **狀態事件裡不可對傳進來的 `$subscription` 呼叫 `save()`**：WCS 5.9.1 的 `status_transition()` 等所有事件跑完才清掉轉換旗標，事件中存檔會讓整輪事件重跑（自己存就無限重跑，信件與其他外掛動作也重複）；7.2.1 一開始就清，所以只在舊版出事。日期用 `update_dates()`／`delete_date()`（只寫日期），meta 用另外 `new \WC_Subscription( $id )` 讀出的物件存，再 `$subscription->read_meta_data( true )` 同步。
+- **同一次變更只處理一次**：`handle_status_updated()` 用 `$handled` 標記，擋其他外掛存檔造成的重跑；下一次改狀態（`pre_update_status` 或其他轉換）時清除，丟例外也會解除。改這段要用 WCS 5.9.1 和 7.2.1 都跑過測試。
+- **編輯頁的過去日期**：WCS 把日期選擇器的 `minDate` 設成現在，jQuery UI 會把過去的日期顯示成今天，但送出的隱藏欄位 `{類型}_timestamp_utc` 沒變。`show_stored_past_dates()` 用隱藏欄位把顯示改回來，所有訂閱編輯頁都套用，只改顯示。
+- 只處理這一次轉換的那一筆，不掃描、不批次補其他訂閱。測試見 `SubscriptionReactivationDatesTest`（需要真的 WCS）。
+
 ### 最低 PHP 8.0，PayUni enum 分兩份
 
 `woomp.php` 宣告 `Requires PHP: 8.0`。PHP 8.0 讀到 8.1 以上的語法會整頁 500（enum 曾讓 8.0 的結帳頁、付款通知、退款、補查、續扣全掛），wp-env 用較新的 PHP 測不出來，由 `Php80CompatibilityTest` 以 PHP 8.0 規則檢查所有會打包的 PHP 檔。
@@ -265,6 +331,11 @@ WooCommerce 7.1 起引入高效能訂單儲存（HPOS），訂單資料改存於
 
 **Hook 遷移原則**：
 - `save_post_shop_order` 已全面改為 `woocommerce_process_shop_order_meta`
+- 掛 `save_post` 寫訂單資料一定要先確認自己的表單有送出（nonce＋權限＋欄位存在）：傳統訂單表下，改狀態、續訂、排程、REST、批次操作都會觸發 `save_post`；HPOS 開啟同步時，在裡面呼叫 `$order->save()` 還會無限遞迴。`InoviceManagement::save_meta_box()` 以前沒檢查，會清空 PayNow 的統編、抬頭、載具，公司發票開成個人發票。nonce 綁訂單 ID，同一次請求連帶儲存的母單、續訂單才不會被寫入。測試見 `PaynowInvoiceDataKeptTest`
+- 後台編輯頁的欄位一律掛 `woocommerce_process_shop_order_meta`（訂閱也是走這個事件；傳統訂單表與 HPOS 都只在編輯頁真的送出時觸發一次），不要掛 `save_post`：HPOS 開啟同步時，在 `save_post` 裡再存同一筆會無限迴圈，連取消訂閱都會卡住；沒開同步時則根本不觸發，值存不進去。HPOS 傳進來的訂單物件之後還會被 WC、WCS 存檔，要改同一個物件，不要另外讀一份。`InoviceManagement::save_meta_box()` 另以訂單 ID 防重入（`try`／`finally`）。測試見 `PaynowInvoiceSaveLoopTest`（走 WC 真正的編輯頁存檔流程，並限制 `save_post` 次數）
+- HPOS 沒開同步時，文章表裡只有佔位文章，`current_user_can( 'edit_post', $id )` 查到的是一般文章的權限：訂單主管會被擋、「編輯」角色反而會過。後台存訂單資料要和 WC 編輯頁同標準（`InoviceManagement::can_edit()`：`edit_shop_orders` 加上 `edit_post` 或 `manage_woocommerce`）
+- 後台下拉選單目前的值不在選項裡時（店家停用載具、移除捐贈單位、還沒設定過），瀏覽器會自動選第一個，不改欄位存檔也會改掉資料。`InoviceManagement::with_current_value()` 把目前的值補成「（已停用）」或「未設定」的選項；結帳頁的 `get_einvoice_fields()` 不受影響
+- 測試要在 `WP_DEBUG` 為 true 時跑：WordPress 官方映像的 `error_reporting` 預設不含棄用警告，`WP_DEBUG` 為 false 時會漏掉
 - 後台訂單列表欄位、批次操作、Meta Box 均採用 HPOS 雙重註冊（傳統 post 型 + `woocommerce_shop_order_list_table_*` hook 並存）
 
 ## 常用指令
