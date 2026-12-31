@@ -157,7 +157,7 @@ final class EinvoiceMissingPostFieldsTest extends WP_UnitTestCase {
 		}
 	}
 
-	public function test_paynow_checkout_with_einvoice_fields_is_unchanged(): void {
+	public function test_paynow_checkout_with_einvoice_fields_is_saved(): void {
 		if ( ! class_exists( 'Paynow_Einvoice' ) ) {
 			$this->markTestSkipped( 'PayNow 電子發票模組未載入' );
 		}
@@ -177,7 +177,8 @@ final class EinvoiceMissingPostFieldsTest extends WP_UnitTestCase {
 
 		$order = wc_get_order( $order->get_id() );
 		$this->assertSame( 'b2b', $order->get_meta( '_paynow_ei_issue_type' ) );
-		$this->assertSame( 'ei_carrier_type_mobile_code', $order->get_meta( '_paynow_ei_carrier_type' ) );
+		// 公司發票不保存客人改選前留下的載具。
+		$this->assertSame( '', $order->get_meta( '_paynow_ei_carrier_type' ) );
 		$this->assertSame( '測試公司', $order->get_meta( '_paynow_ei_buyer_name' ) );
 		$this->assertSame( '12345678', $order->get_meta( '_paynow_ei_ubn' ) );
 		$this->assertFalse( $order->meta_exists( '_paynow_ei_carrier_num' ) );

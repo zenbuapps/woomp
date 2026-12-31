@@ -241,6 +241,14 @@ HPOS 的 `bulk_actions-woocommerce_page_wc-orders` 傳入的就是 WooCommerce �
 
 三家發票各自的結帳 JS 在改選公司／捐贈時會清空載具，改回個人時由 `restoreCarrier()`（立吉富為 `restoreCarrierType()`）還原：ezPay 還原改選前的載具；綠界與立吉富有提供雲端載具時一律回到雲端，沒有才還原改選前的。沒有改選前的載具就用第一個選項。對下拉選單 `.val()` 一個不存在的選項會變成沒有選取，送出時整個欄位不見，ezPay 就會開成紙本；而 selectWoo 只在觸發 `change` 時才更新畫面，所以改值後一定要 `trigger('change')`。E2E 見 `tests/e2e/tests/03-invoice/carrier-type-switch.spec.ts`。
 
+### 發票資料只存目前發票類型的欄位
+
+結帳頁與訂單編輯頁會連隱藏的欄位一起送出。綠界 `build_issue_request()` 只要有統編就開成公司發票，不看發票類型，所以客人填過統編再改回個人會開成公司發票。結帳存檔（綠界、立吉富）與編輯頁按 WooCommerce「更新」（綠界、ezPay）只存目前類型的欄位（`Woomp_Invoice_Data::keep_type_fields()`、`keep_edited_fields()`）；ezPay 結帳原本就有過濾。綠界公司發票例外保留客人選的載具：統編可搭配載具，而結帳頁更新（`updated_checkout`）後載具欄位會重新出現；改選公司時 JS 會先清空載具，所以客人沒選就不會送出。選捐贈時只送捐贈，不保留載具（綠界官方規格允許兩者同時送，最後一樣是捐贈）。原本沒有發票類型的訂單按「更新」時，沒改動的欄位也要保留。
+
+**開立程式刻意沒有改**：修正前成立的綠界訂單可能同時有「個人」與統編。自動開立、訂單列表按開立、續訂單仍開成公司發票；編輯頁按「開立發票」或「更新發票資料」會照畫面上的類型並清掉統編（`merge()`）；只按 WooCommerce「更新」且類型沒變時維持原樣。要改變這些舊訂單的結果需先由站主決定。
+
+區塊結帳沒有任何發票欄位，訂單不會有發票資料。測試見 `InvoiceTypeFieldsTest`。
+
 ### PayNow 電子發票不送買家地址
 
 外掛不寄紙本發票，`Paynow_Einvoice::get_buyer_addr()` 預設回傳空字串（issue #150；以前送 `BRING` + 帳單地址，只是讓 PayNow 多存一份個資）。需要時用 `paynow_ei_send_buyer_address` filter 回 true 恢復。每列明細送出前經 `paynow_ei_invoice_data` filter（`$data, $order, $order_item`，值不含 `'` 前綴）；PayNow 的 csvStr **依位置解析**，`format_invoice_row()` 固定 17 欄的順序，filter 移除的欄位送空值、多加的忽略，逗號／換行換成空白。測試見 `PaynowEinvoiceBuyerDataTest`（攔 `pre_http_request` 解 csvStr）。

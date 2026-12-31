@@ -102,8 +102,8 @@ class Field {
 			\__( 'donate', 'woomp' )
 		);
 
-		// 顯示個人發票類型
-		if ( $_invoice_individual >= 0 ) {
+		// 顯示個人發票類型。公司與捐贈訂單也要輸出，店家改成個人時才選得到載具.
+		if ( $_invoice_individual >= 0 || in_array( $_invoice_type, [ 'company', 'donate' ], true ) ) {
 			$options             = '';
 			$carrier_types       = \get_option( 'wc_woomp_ecpay_invoice_carrier_type' );
 			$_invoice_individual = \Woomp_Invoice_Data::resolve_carrier( $_invoice_individual, $carrier_types );

@@ -179,7 +179,7 @@ class Checkout {
 			$invoice_data['_invoice_individual'] = false;
 		}
 		// 新增載具編號
-		if ( isset( $_POST['carrier-number'] ) && ( $_POST['individual-invoice'] == '手機條碼' || $_POST['individual-invoice'] == '自然人憑證' ) ) {
+		if ( isset( $_POST['carrier-number'] ) && in_array( $_POST['individual-invoice'] ?? '', [ '手機條碼', '自然人憑證' ], true ) ) {
 			$invoice_data['_invoice_carrier'] = wp_unslash( $_POST['carrier-number'] );
 		}
 		// 新增公司名稱
@@ -194,6 +194,10 @@ class Checkout {
 		if ( isset( $_POST['donate-number'] ) ) {
 			$invoice_data['_invoice_donate'] = wp_unslash( $_POST['donate-number'] );
 		}
+
+		// 客人切換過發票類型時，隱藏的欄位仍會送出.
+		// 公司發票可以搭配載具：結帳頁更新後載具欄位會重新出現，客人選了就要保留（改選公司時 JS 會先清空載具）.
+		$invoice_data = \Woomp_Invoice_Data::keep_type_fields( '_invoice_', $invoice_data, [ 'company' => [ 'individual', 'carrier' ] ] );
 
 		if ( count( $invoice_data ) > 0 ) {
 			$order->update_meta_data( '_ecpay_invoice_data', $invoice_data );
