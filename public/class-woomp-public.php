@@ -123,6 +123,7 @@ class Woomp_Public {
 					'textHaveCoupon'              => esc_html__( 'Have a coupon?', 'woocommerce' ),
 					'textClickCoupon'             => esc_html__( 'Click here to enter your code', 'woocommerce' ),
 					'isFreeCart'                  => $this->is_free_cart(),
+					'restoreIsland'               => WooMP_Island_Shipping::should_restore_checkbox() ? 'yes' : '',
 				]
 			);
 			wp_enqueue_script( 'woomp_checkout' );

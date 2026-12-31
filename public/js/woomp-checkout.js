@@ -360,6 +360,46 @@ jQuery(function ($) {
 		});
 	}
 
+	// 離島超商運費跟著門市縣市換運送區域時（WooMP_Island_Shipping），運送方式的 id 會跟著變。
+	// WooCommerce 更新後會聚焦剛才點的那一個，找不到就出錯、不再觸發 updated_checkout，畫面會停在舊門市。
+	// 找不到時改成目前選取的運送方式。
+	function keepClickedShippingMethodFocusable() {
+		$(document.body).on("update_checkout", function (event, args) {
+			var input = args && args.current_target;
+			if (!input || !input.id || String(input.id).indexOf("shipping_method") !== 0) {
+				return;
+			}
+			var id = input.id;
+			var selector =
+				'input[name^="shipping_method"][data-index="' + $(input).data("index") + '"]';
+			Object.defineProperty(input, "id", {
+				configurable: true,
+				get: function () {
+					if (document.getElementById(id)) {
+						return id;
+					}
+					return $(selector).filter(':checked, [type="hidden"]').attr("id") || "";
+				},
+			});
+		});
+	}
+
+	// 送出時被擋下的訊息，WooCommerce 會留到下次送出；改選後已經可以寄送就先移除，避免誤會
+	function clearIslandCvsNotice() {
+		$(document.body).on("updated_checkout", function (event, data) {
+			if (!data || data.result !== "success") {
+				return;
+			}
+			$('.woocommerce-NoticeGroup-checkout [data-id="woomp_island_cvs"]').each(function () {
+				var $group = $(this).closest(".woocommerce-NoticeGroup-checkout");
+				$(this).remove();
+				if (!$group.find("[data-id], li").length) {
+					$group.remove();
+				}
+			});
+		});
+	}
+
 	function setFunctionForTaiwan() {
 		$("#billing_country, #shipping_country").on("change", function () {
 			if ($(this).val() === "TW") {
@@ -401,6 +441,8 @@ jQuery(function ($) {
 			changeFieldsDisplayByShippingMethod();
 			setFunctionForTaiwan();
 			setIslandCvsNotification();
+			keepClickedShippingMethodFocusable();
+			clearIslandCvsNotice();
 			if (!isV2) {
 				setFreeCart();
 			}
@@ -411,6 +453,10 @@ jQuery(function ($) {
 		if (woomp_checkout_params.enableTwAddress === "yes") {
 			setTwAddress();
 			setTwCountyStatus(["金門縣", "澎湖縣", "連江縣"], "hide");
+		}
+		// 已選離島門市時重新整理結帳頁：門市會保留、勾選不會，補勾回來才不會變回本島運費
+		if (woomp_checkout_params.restoreIsland === "yes" && !$("#billing_island").prop("checked")) {
+			$("#billing_island").trigger("click");
 		}
 	});
 });
