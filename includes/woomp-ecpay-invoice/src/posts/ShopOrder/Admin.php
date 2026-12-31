@@ -169,6 +169,7 @@ class Admin {
 				}
 
 				if ( isset( $_POST['_invoice_type'] ) && $invoice_data && count( $invoice_data ) > 0 ) {
+					$invoice_data = \Woomp_Invoice_Data::keep_edited_fields( '_invoice_', $invoice_data, $order->get_meta( '_ecpay_invoice_data' ) );
 					$order->update_meta_data( '_ecpay_invoice_data', $invoice_data );
 					$order->save();
 				}

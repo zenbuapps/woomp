@@ -56,6 +56,52 @@ final class Woomp_Invoice_Data {
 	}
 
 	/**
+	 * 只留下目前發票類型用到的欄位
+	 *
+	 * 結帳頁與訂單編輯頁都會送出隱藏的欄位，例如先填統編再改回個人時仍有統編。
+	 * 綠界只要有統編就開成公司發票，所以不可存到訂單。
+	 *
+	 * @param string $prefix 欄位前綴，例如 _invoice_.
+	 * @param array  $data   送出的發票資料.
+	 * @return array 不認得的發票類型原樣傳回
+	 */
+	public static function keep_type_fields( string $prefix, array $data ): array {
+		$type = $data[ $prefix . 'type' ] ?? '';
+		if ( ! is_string( $type ) || ! isset( self::FIELDS[ $type ] ) ) {
+			return $data;
+		}
+		$keys = [ $prefix . 'type' ];
+		foreach ( self::FIELDS[ $type ] as $name ) {
+			$keys[] = $prefix . $name;
+		}
+		return array_intersect_key( $data, array_flip( $keys ) );
+	}
+
+	/**
+	 * 訂單編輯頁按 WooCommerce 的「更新」時要存的發票資料
+	 *
+	 * 發票類型沒變時，訂單上原本就有的其他類型欄位維持原樣，只是更新訂單不應改變舊訂單的開立結果。
+	 *
+	 * @param string $prefix 欄位前綴，例如 _invoice_.
+	 * @param array  $data   送出的發票資料.
+	 * @param mixed  $stored 訂單上原本的資料.
+	 * @return array
+	 */
+	public static function keep_edited_fields( string $prefix, array $data, $stored ): array {
+		$kept   = self::keep_type_fields( $prefix, $data );
+		$stored = is_array( $stored ) ? $stored : [];
+		if ( ( $stored[ $prefix . 'type' ] ?? null ) !== ( $data[ $prefix . 'type' ] ?? '' ) ) {
+			return $kept;
+		}
+		foreach ( array_diff_key( $data, $kept ) as $key => $value ) {
+			if ( $value && ( $stored[ $key ] ?? null ) === $value ) {
+				$kept[ $key ] = $value;
+			}
+		}
+		return $kept;
+	}
+
+	/**
 	 * ezPay 雲端載具的舊名稱
 	 *
 	 * 2025-03 改名為「雲端電子發票載具」，但舊的設定、舊訂單與結帳頁預設值仍有這個名稱，兩者開出的發票相同。

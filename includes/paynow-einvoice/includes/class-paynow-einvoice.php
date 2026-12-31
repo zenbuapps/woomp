@@ -1222,8 +1222,23 @@ class Paynow_Einvoice {
 			return;
 		}
 
+		// 各發票類型用到的欄位，其他類型的欄位不存；同一張訂單重新結帳時，也清掉上次留下的.
+		$issue_type  = \sanitize_text_field( $_POST['paynow_ei_issue_type'] ?? '' ); // phpcs:ignore
+		$type_fields = [
+			'b2c'    => [ 'paynow_ei_carrier_type', 'paynow_ei_carrier_num' ],
+			'b2b'    => [ 'paynow_ei_buyer_name', 'paynow_ei_ubn' ],
+			'donate' => [ 'paynow_ei_donate_org' ],
+		][ $issue_type ] ?? null;
+		if ( $type_fields && empty( $_POST['paynow_ei_carrier_type'] ) ) { // phpcs:ignore
+			$type_fields = \array_diff( $type_fields, [ 'paynow_ei_carrier_num' ] ); // 雲端載具沒有號碼
+		}
+
 		foreach ( $fields as $field ) {
 			$value = \sanitize_text_field( $_POST[ $field ] ?? '' ); // phpcs:ignore
+			if ( null !== $type_fields && 'paynow_ei_issue_type' !== $field && ! \in_array( $field, $type_fields, true ) ) {
+				$value = '';
+				$order->delete_meta_data( "_{$field}" );
+			}
 			if ( empty( $value ) && 'paynow_ei_carrier_type' !== $field ) {
 				continue;
 			}
