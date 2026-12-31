@@ -20,6 +20,11 @@ final class InoviceManagement {
 	const METABOX_ID = 'woomp_invoice_management';
 
 	/**
+	 * 表單 nonce 的欄位名稱；nonce 動作是它加上「_{訂閱 ID}」
+	 */
+	const NONCE_NAME = 'woomp_invoice_management_nonce';
+
+	/**
 	 * 是否啟用立吉富電子發票
 	 *
 	 * @var bool
@@ -76,6 +81,10 @@ final class InoviceManagement {
 
 		echo '<div class="woomp">';
 
+		if ( $order_or_subscription ) {
+			\wp_nonce_field( self::NONCE_NAME . '_' . $order_or_subscription->get_id(), self::NONCE_NAME, false );
+		}
+
 		echo '<div class="grid grid-cols-4 gap-4 [&_label]:block">';
 		\woocommerce_wp_select(
 			[
@@ -129,6 +138,9 @@ final class InoviceManagement {
 	/**
 	 * 把發票資訊存入訂閱
 	 *
+	 * 傳統訂單表下，save_post 不是只有後台按「更新」才觸發：改狀態、續訂、排程、REST、批次操作都會。
+	 * 所以只有這張訂單自己的發票表單真的送出時才寫入，否則會把客人填的統編、抬頭、載具清空。
+	 *
 	 * @param int      $post_id Post ID
 	 * @param \WP_Post $post Post object
 	 * @param bool     $update Whether this is an existing post being updated or not.
@@ -142,6 +154,12 @@ final class InoviceManagement {
 		}
 
 		if (!in_array($post_type, [ 'shop_order' ,'shop_subscription' ], true)) {
+			return;
+		}
+
+		// nonce 綁定訂單 ID：同一次請求裡連帶儲存的其他訂單（例如母單、續訂單）不會被寫入
+		$nonce = \sanitize_text_field( \wp_unslash( $_POST[ self::NONCE_NAME ] ?? '' ) );
+		if ( ! \wp_verify_nonce( $nonce, self::NONCE_NAME . '_' . $post_id ) || ! \current_user_can( 'edit_post', $post_id ) ) {
 			return;
 		}
 
@@ -159,8 +177,11 @@ final class InoviceManagement {
 
 		$fields = \Paynow_Einvoice::get_einvoice_fields();
 		foreach ($fields as $field => $args) {
-			$value = \sanitize_text_field( $_POST[ $field ] ?? '' ); // phpcs:ignore
-			$object->update_meta_data( "_{$field}", $value );
+			// 沒送出的欄位保留原值；送出空值代表店家刻意清空
+			if ( ! isset( $_POST[ $field ] ) ) {
+				continue;
+			}
+			$object->update_meta_data( "_{$field}", \sanitize_text_field( \wp_unslash( $_POST[ $field ] ) ) );
 		}
 		$object->save();
 	}

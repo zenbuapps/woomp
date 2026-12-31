@@ -114,6 +114,11 @@ if ( class_exists( 'WC_Install' ) ) {
 	wp_roles()->for_site();
 }
 
+// 重新載入角色：WC 安裝時用 $wp_roles->add_cap() 加權限，同一個請求裡已建立的角色物件不會更新，
+// 全新資料庫第一次跑時，管理員與商店經理會沒有訂單權限（網站的下一個請求就會重新載入，不受影響）。
+$GLOBALS['wp_roles'] = null; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+wp_roles();
+
 // 清掉前幾輪殘留的付款 token：WP 測試安裝每輪重建 wp_users（user ID 從頭編號），
 // 但不會清 WC 資料表；舊 token 的 user_id 會撞到本輪新建的測試客戶。
 global $wpdb;
