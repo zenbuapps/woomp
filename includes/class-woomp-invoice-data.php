@@ -54,4 +54,52 @@ final class Woomp_Invoice_Data {
 		}
 		return $data;
 	}
+
+	/**
+	 * ezPay 雲端載具的舊名稱
+	 *
+	 * 2025-03 改名為「雲端電子發票載具」，但舊的設定、舊訂單與結帳頁預設值仍有這個名稱，兩者開出的發票相同。
+	 */
+	public const EZPAY_OLD_CARRIER = 'ezPay 電子發票載具';
+
+	/**
+	 * ezPay 設定頁的載具選項
+	 *
+	 * 已存的值照原順序排在前面，不在選項裡的（例如舊名稱）也要列出。
+	 * WooCommerce 儲存複選欄位時只會存畫面上選取的選項，並依選項順序存；
+	 * 少列或換順序，商家只是按儲存，結帳頁就會少掉選項或換掉預設選項。
+	 *
+	 * @param mixed                $saved   已存的設定值，沒有設定時不是陣列.
+	 * @param array<string,string> $options 目前提供的選項.
+	 * @return array<string,string>
+	 */
+	public static function get_ezpay_carrier_options( $saved, array $options ): array {
+		$kept = [];
+		foreach ( is_array( $saved ) ? $saved : [] as $value ) {
+			if ( is_string( $value ) && '' !== $value ) {
+				$kept[ $value ] = $options[ $value ] ?? ( self::EZPAY_OLD_CARRIER === $value ? self::get_ezpay_old_carrier_label() : $value );
+			}
+		}
+		return $kept + $options;
+	}
+
+	/**
+	 * 訂單上的 ezPay 載具已經不在設定裡時，顯示的文字
+	 *
+	 * @param string $value 訂單上的載具名稱.
+	 * @return string
+	 */
+	public static function get_ezpay_missing_carrier_label( string $value ): string {
+		/* translators: %s: 選項名稱 */
+		return self::EZPAY_OLD_CARRIER === $value ? self::get_ezpay_old_carrier_label() : sprintf( __( '%s（已停用）', 'woomp' ), $value );
+	}
+
+	/**
+	 * 舊名稱的顯示文字，讓商家看得出和新名稱是同一種載具
+	 *
+	 * @return string
+	 */
+	private static function get_ezpay_old_carrier_label(): string {
+		return __( 'ezPay 電子發票載具（舊名稱，同雲端電子發票載具）', 'woomp' );
+	}
 }

@@ -233,6 +233,10 @@ HPOS 的 `bulk_actions-woocommerce_page_wc-orders` 傳入的就是 WooCommerce �
 - 訂單列表沒有發票欄位，JS 只送訂單 ID。伺服器端由 `Woomp_Invoice_Data::merge()` 決定怎麼更新：沒有送類型就保留客人結帳填的資料，訂單沒有資料才寫入預設值；換了類型就清空其他類型的欄位（綠界看到統編就會開成公司發票）。舊版綠界外掛的資料，從列表開立時先用 `Admin::convert_legacy_invoice_data()` 轉換。
 - 測試見 `InvoiceAdminHposTest`。
 
+### ezPay 載具有新舊兩個名稱
+
+「ezPay 電子發票載具」在 2025-03 改名為「雲端電子發票載具」，兩者都開成 `CarrierType` 2（買受人 Email）。舊設定、舊訂單與結帳頁預設值（`Checkout::set_invoice_field()`）仍有舊名稱，程式不改寫它們，兩個名稱都要能讀、能開票。設定頁的選項經 `Woomp_Invoice_Data::get_ezpay_carrier_options()`：已存的值照原順序排在前面，因為 WooCommerce 複選欄位只存畫面上選取的選項、並依選項順序存，少列或換順序都會讓「只按儲存」改掉結帳頁的選項或預設選項。訂單編輯頁的載具不在設定裡時也要列出並選取，否則會停在第一項，按開立就送出錯的載具。測試見 `EzpayCarrierOldNameTest`。
+
 ### PayNow 電子發票不送買家地址
 
 外掛不寄紙本發票，`Paynow_Einvoice::get_buyer_addr()` 預設回傳空字串（issue #150；以前送 `BRING` + 帳單地址，只是讓 PayNow 多存一份個資）。需要時用 `paynow_ei_send_buyer_address` filter 回 true 恢復。每列明細送出前經 `paynow_ei_invoice_data` filter（`$data, $order, $order_item`，值不含 `'` 前綴）；PayNow 的 csvStr **依位置解析**，`format_invoice_row()` 固定 17 欄的順序，filter 移除的欄位送空值、多加的忽略，逗號／換行換成空白。測試見 `PaynowEinvoiceBuyerDataTest`（攔 `pre_http_request` 解 csvStr）。
