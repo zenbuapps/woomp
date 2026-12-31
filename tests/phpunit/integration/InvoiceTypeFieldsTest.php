@@ -74,7 +74,12 @@ final class InvoiceTypeFieldsTest extends WP_UnitTestCase {
 		( new \WOOMPECPAYINVOICE\Templates\Checkout() )->set_invoice_meta( $id );
 		// ezPay 的公司與捐贈發票有既有的未定義索引警告，與這裡無關。
 		@( new \WOOMPEZPAYINVOICE\Templates\Checkout() )->set_invoice_meta( $id ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
-		$this->assertEquals( self::add_prefix( '_invoice_', $type, $fields ), wc_get_order( $id )->get_meta( '_ecpay_invoice_data' ) );
+		$ecpay_fields = $fields;
+		if ( 'company' === $type ) { // 綠界的公司發票可以搭配載具，客人選了就保留。
+			$ecpay_fields += [ 'individual' => '手機條碼', 'carrier' => '/ABC1234' ];
+			$request       = [ '12345678', '甲公司', 0, '', 3, '/ABC1234', 0 ];
+		}
+		$this->assertEquals( self::add_prefix( '_invoice_', $type, $ecpay_fields ), wc_get_order( $id )->get_meta( '_ecpay_invoice_data' ) );
 		$this->assertEquals( self::add_prefix( '_ezpay_invoice_', $type, $fields ), wc_get_order( $id )->get_meta( '_ezpay_invoice_data' ) );
 		$this->assertSame( $request, self::get_ecpay_request( $id ) );
 	}
@@ -85,6 +90,53 @@ final class InvoiceTypeFieldsTest extends WP_UnitTestCase {
 			$data[ $prefix . $key ] = $value;
 		}
 		return $data;
+	}
+
+	/**
+	 * @testdox 綠界公司發票沒有選載具（JS 已清空，瀏覽器不送出）時，不會帶上留下的載具號碼
+	 */
+	public function test_checkout_company_without_carrier() {
+		$_POST = [ 'invoice-type' => 'company', 'carrier-number' => '/ABC1234', 'company-name' => '甲公司', 'taxid-number' => '12345678', 'donate-number' => '25885' ];
+		$id    = self::make_order();
+		( new \WOOMPECPAYINVOICE\Templates\Checkout() )->set_invoice_meta( $id );
+		$this->assertArrayNotHasKey( '_invoice_carrier', wc_get_order( $id )->get_meta( '_ecpay_invoice_data' ) );
+		$this->assertSame( [ '12345678', '甲公司', 0, '', '', '', 1 ], self::get_ecpay_request( $id ) );
+	}
+
+	/**
+	 * @testdox 綠界公司發票帶載具的訂單，編輯頁只按「更新」不會改變開立結果
+	 */
+	public function test_edit_page_keeps_company_carrier() {
+		$fields = [ 'individual' => '手機條碼', 'carrier' => '/ABC1234', 'company_name' => '甲公司', 'tax_id' => '12345678' ];
+		$id     = self::make_order( [ '_ecpay_invoice_data' => self::add_prefix( '_invoice_', 'company', $fields ) ] );
+		$before = self::get_ecpay_request( $id );
+		self::save_edit_page( \WOOMPECPAYINVOICE\ShopOrder\Admin::class, '_invoice_', $id, [ 'type' => 'company', 'donate' => '' ] + $fields );
+		$this->assertSame( [ '12345678', '甲公司', 0, '', 3, '/ABC1234', 0 ], $before );
+		$this->assertSame( $before, self::get_ecpay_request( $id ) );
+	}
+
+	/**
+	 * @testdox 訂單有統編、沒有發票類型時，編輯頁只按「更新」保留統編；真的改了類型才清掉
+	 * @dataProvider vendors
+	 */
+	public function test_edit_page_keeps_fields_without_type( string $vendor, string $prefix, string $class ) {
+		$fields = [ 'company_name' => '甲公司', 'tax_id' => '12345678' ];
+		$stored = [];
+		foreach ( $fields as $key => $value ) {
+			$stored[ $prefix . $key ] = $value;
+		}
+		$id = self::make_order( [ "_{$vendor}_invoice_data" => $stored ] );
+		// 沒有類型時，瀏覽器會停在並送出第一個選項「個人」。
+		self::save_edit_page( $class, $prefix, $id, [ 'type' => 'individual', 'carrier' => '', 'donate' => '' ] + $fields );
+		$this->assertSame( $stored, array_intersect_key( wc_get_order( $id )->get_meta( "_{$vendor}_invoice_data" ), $stored ) );
+		if ( 'ecpay' === $vendor ) {
+			$this->assertSame( [ '12345678', '甲公司' ], array_slice( self::get_ecpay_request( $id ), 0, 2 ) );
+		}
+
+		// 在畫面上改類型時，JS 會清空其他欄位。
+		$id = self::make_order( [ "_{$vendor}_invoice_data" => $stored ] );
+		self::save_edit_page( $class, $prefix, $id, [ 'type' => 'donate', 'carrier' => '', 'company_name' => '', 'tax_id' => '', 'donate' => '25885' ] );
+		$this->assertEquals( self::add_prefix( $prefix, 'donate', [ 'donate' => '25885' ] ), wc_get_order( $id )->get_meta( "_{$vendor}_invoice_data" ) );
 	}
 
 	/**

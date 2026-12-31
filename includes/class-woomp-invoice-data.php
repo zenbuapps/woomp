@@ -63,15 +63,16 @@ final class Woomp_Invoice_Data {
 	 *
 	 * @param string $prefix 欄位前綴，例如 _invoice_.
 	 * @param array  $data   送出的發票資料.
+	 * @param array  $extra  各發票類型另外允許的欄位，例如 [ 'company' => [ 'carrier' ] ].
 	 * @return array 不認得的發票類型原樣傳回
 	 */
-	public static function keep_type_fields( string $prefix, array $data ): array {
+	public static function keep_type_fields( string $prefix, array $data, array $extra = [] ): array {
 		$type = $data[ $prefix . 'type' ] ?? '';
 		if ( ! is_string( $type ) || ! isset( self::FIELDS[ $type ] ) ) {
 			return $data;
 		}
 		$keys = [ $prefix . 'type' ];
-		foreach ( self::FIELDS[ $type ] as $name ) {
+		foreach ( array_merge( self::FIELDS[ $type ], $extra[ $type ] ?? [] ) as $name ) {
 			$keys[] = $prefix . $name;
 		}
 		return array_intersect_key( $data, array_flip( $keys ) );
@@ -81,6 +82,7 @@ final class Woomp_Invoice_Data {
 	 * 訂單編輯頁按 WooCommerce 的「更新」時要存的發票資料
 	 *
 	 * 發票類型沒變時，訂單上原本就有的其他類型欄位維持原樣，只是更新訂單不應改變舊訂單的開立結果。
+	 * 原本沒有發票類型的訂單（自訂結帳頁或匯入）也一樣，編輯頁會自動送出第一個類型，不代表店家改了類型。
 	 *
 	 * @param string $prefix 欄位前綴，例如 _invoice_.
 	 * @param array  $data   送出的發票資料.
@@ -90,7 +92,7 @@ final class Woomp_Invoice_Data {
 	public static function keep_edited_fields( string $prefix, array $data, $stored ): array {
 		$kept   = self::keep_type_fields( $prefix, $data );
 		$stored = is_array( $stored ) ? $stored : [];
-		if ( ( $stored[ $prefix . 'type' ] ?? null ) !== ( $data[ $prefix . 'type' ] ?? '' ) ) {
+		if ( ! empty( $stored[ $prefix . 'type' ] ) && ( $data[ $prefix . 'type' ] ?? '' ) !== $stored[ $prefix . 'type' ] ) {
 			return $kept;
 		}
 		foreach ( array_diff_key( $data, $kept ) as $key => $value ) {

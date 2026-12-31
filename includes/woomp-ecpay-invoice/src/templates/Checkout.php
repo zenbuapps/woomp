@@ -196,7 +196,8 @@ class Checkout {
 		}
 
 		// 客人切換過發票類型時，隱藏的欄位仍會送出.
-		$invoice_data = \Woomp_Invoice_Data::keep_type_fields( '_invoice_', $invoice_data );
+		// 公司發票可以搭配載具：結帳頁更新後載具欄位會重新出現，客人選了就要保留（改選公司時 JS 會先清空載具）.
+		$invoice_data = \Woomp_Invoice_Data::keep_type_fields( '_invoice_', $invoice_data, [ 'company' => [ 'individual', 'carrier' ] ] );
 
 		if ( count( $invoice_data ) > 0 ) {
 			$order->update_meta_data( '_ecpay_invoice_data', $invoice_data );
