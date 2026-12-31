@@ -47,20 +47,14 @@ final class ShopSubscription {
 	}
 
 	/**
-	 * 取消訂閱時，移除訂閱的取消時間戳記
+	 * 已取消的訂閱改回啟用中時，清掉取消日期並補回到期日與下次付款日
 	 *
 	 * @param \WC_Subscription $subscription 訂閱物件.
 	 * @param string           $new_status 新狀態.
 	 * @param string           $old_status 舊狀態.
 	 */
 	public static function remove_cancelled_timestamp_when_reactive( \WC_Subscription $subscription, string $new_status, string $old_status ): void {
-
-		if ('cancelled' !== $old_status || 'active' !== $new_status) {
-			return;
-		}
-		// HPOS 相容：使用物件方法取代 delete_post_meta
-		$subscription->delete_meta_data( '_schedule_cancelled' );
-		$subscription->save();
+		ReactivationSchedule::handle_status_updated( $subscription, $new_status, $old_status );
 	}
 
 
