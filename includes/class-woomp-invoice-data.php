@@ -73,11 +73,18 @@ final class Woomp_Invoice_Data {
 	public const EZPAY_CARRIERS = [ '手機條碼', '自然人憑證', self::EZPAY_OLD_CARRIER, self::EZPAY_CLOUD_CARRIER ];
 
 	/**
+	 * 綠界開立程式認得的載具名稱
+	 */
+	public const ECPAY_CARRIERS = [ '雲端發票', '手機條碼', '自然人憑證', '紙本發票' ];
+
+	/**
 	 * 英文後台存下的載具名稱，對應到開立程式認得的名稱
 	 */
 	private const ENGLISH_CARRIERS = [
 		'Mobile Code'                 => '手機條碼',
 		'Citizen Digital Certificate' => '自然人憑證',
+		'Cloud Invoice'               => '雲端發票',
+		'Paper Invoice'               => '紙本發票',
 	];
 
 	/**
@@ -121,7 +128,7 @@ final class Woomp_Invoice_Data {
 	/**
 	 * 訂單上的載具已不在設定裡（停用或舊名稱）時，編輯頁要補上的選項
 	 *
-	 * 少了這個選項，下拉選單會停在第一項，按開立就用錯的載具。
+	 * 少了這個選項，下拉選單會停在第一項，按開立就用錯的載具。綠界與 ezPay 共用。
 	 * 開立程式不認得的名稱不補：補了會開成紙本，維持停在第一項。
 	 *
 	 * @param mixed    $value   訂單上的載具名稱，沒有載具資料時是空值.
