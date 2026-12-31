@@ -162,6 +162,11 @@ jQuery(function ($) {
 			$("#wc_woomp_ecpay_invoice_invalid_at").parent().parent()
 		);
 
+		// 自動開立時機選「等待付款」時，提醒客人付款前就會開發票
+		$("#wc_woomp_ecpay_invoice_issue_at").on("change", function () {
+			$("#woomp-ecpay-issue-at-pending").toggleClass("hidden", $(this).val() !== "wc-pending");
+		});
+
 		// 訂單電子發票欄位顯示判斷
 		fieldDisplay(
 			$('select[name="_invoice_type"'),

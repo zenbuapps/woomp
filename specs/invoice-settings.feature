@@ -55,6 +55,19 @@ Feature: 電子發票設定管理
       Then wc_woomp_ecpay_invoice_invalid_mode = 'auto'
       And wc_woomp_ecpay_invoice_invalid_at = 'wc-refunded'
 
+    Scenario: 綠界、EZPAY 沒有設定過開立與作廢時機
+      Given 觸發狀態與作廢狀態從未儲存過
+      When 管理員查看設定區段
+      Then 觸發狀態與作廢狀態顯示「請選擇」
+      When 管理員沒有選擇就儲存設定
+      Then 觸發狀態與作廢狀態存成空字串
+      And 模式是「自動」也不會自動開立或作廢發票
+
+    Scenario: 綠界、EZPAY 選擇「等待付款」時提醒
+      Given 開立模式為「自動」
+      When 觸發狀態選擇「等待付款」
+      Then 顯示「注意：選「等待付款」時，客人付款前就會開發票。」
+
     Scenario: 設定綠界載具類型
       Given 管理員在綠界設定區段
       When 選擇允許的載具類型為「手機條碼」與「自然人憑證」

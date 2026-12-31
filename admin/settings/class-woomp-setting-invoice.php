@@ -69,6 +69,36 @@ class Woomp_Setting_Invoice extends WC_Settings_Page {
 		return apply_filters( 'woocommerce_get_sections_' . $this->id, $sections );
 	}
 
+	/**
+	 * 綠界、ezPay 自動開立與作廢時機的第一個選項
+	 *
+	 * 第一項必須是空值：下拉選單沒有存過設定時會停在第一項，店家只是按儲存，不可變成自動開立或作廢。
+	 * 這些欄位也不可設定 default，WooCommerce 安裝與更新時會把 default 寫進資料庫。
+	 *
+	 * @return array<string,string>
+	 */
+	private static function get_unset_option(): array {
+		return [ '' => __( '請選擇', 'woomp' ) ];
+	}
+
+	/**
+	 * 綠界、ezPay 自動開立時機的說明，選「等待付款」時多顯示一行提醒
+	 *
+	 * 切換選項時由各自的 assets/js/admin.js 顯示或隱藏。
+	 *
+	 * @param string $provider ecpay 或 ezpay.
+	 * @return string
+	 */
+	private static function get_issue_at_desc( string $provider ): string {
+		return sprintf(
+			'%1$s<span id="woomp-%2$s-issue-at-pending" class="%3$s" style="color:#b32d2e"><br><strong>%4$s</strong></span>',
+			esc_html__( '沒有選擇時不會自動開立發票。', 'woomp' ),
+			esc_attr( $provider ),
+			'wc-pending' === get_option( "wc_woomp_{$provider}_invoice_issue_at" ) ? '' : 'hidden', // hidden 是 WordPress 後台內建的樣式
+			esc_html__( '注意：選「等待付款」時，客人付款前就會開發票。', 'woomp' )
+		);
+	}
+
 
 	/**
 	 * Get all the settings for this plugin for @see woocommerce_admin_fields() function.
@@ -127,10 +157,10 @@ class Woomp_Setting_Invoice extends WC_Settings_Page {
 							'name'     => __( 'Allowed Order Status for issue', 'woomp' ),
 							'type'     => 'select',
 							'class'    => 'wc-enhanced-select',
-							'desc'     => __( 'When order status changes to the status, the e-invoice will be issued automatically.' ),
+							'desc'     => self::get_issue_at_desc( 'ecpay' ),
 							'id'       => 'wc_woomp_ecpay_invoice_issue_at',
-							'desc_tip' => true,
-							'options'  => wc_get_order_statuses(),
+							'desc_tip' => __( 'When order status changes to the status, the e-invoice will be issued automatically.' ),
+							'options'  => self::get_unset_option() + wc_get_order_statuses(),
 						],
 						[
 							'name'     => __( 'Invalid mode', 'woomp' ),
@@ -149,10 +179,10 @@ class Woomp_Setting_Invoice extends WC_Settings_Page {
 							'name'     => __( 'Allowed Order Status for invalid', 'woomp' ),
 							'type'     => 'select',
 							'class'    => 'wc-enhanced-select',
-							'desc'     => __( 'When order status changes to the status, the e-invoice will be invalid automatically.' ),
+							'desc'     => esc_html__( '沒有選擇時不會自動作廢發票。', 'woomp' ),
 							'id'       => 'wc_woomp_ecpay_invoice_invalid_at',
-							'desc_tip' => true,
-							'options'  => [
+							'desc_tip' => __( 'When order status changes to the status, the e-invoice will be invalid automatically.' ),
+							'options'  => self::get_unset_option() + [
 								'wc-refunded' => __( 'Refunded', 'woocommerce' ),
 								'wc-failed'   => __( 'Failed', 'woocommerce' ),
 							],
@@ -273,10 +303,10 @@ class Woomp_Setting_Invoice extends WC_Settings_Page {
 							'name'     => __( 'Allowed Order Status for issue', 'woomp' ),
 							'type'     => 'select',
 							'class'    => 'wc-enhanced-select',
-							'desc'     => __( 'When order status changes to the status, the e-invoice will be issued automatically.' ),
+							'desc'     => self::get_issue_at_desc( 'ezpay' ),
 							'id'       => 'wc_woomp_ezpay_invoice_issue_at',
-							'desc_tip' => true,
-							'options'  => wc_get_order_statuses(),
+							'desc_tip' => __( 'When order status changes to the status, the e-invoice will be issued automatically.' ),
+							'options'  => self::get_unset_option() + wc_get_order_statuses(),
 						],
 						[
 							'name'     => __( 'Invalid mode', 'woomp' ),
@@ -295,10 +325,10 @@ class Woomp_Setting_Invoice extends WC_Settings_Page {
 							'name'     => __( 'Allowed Order Status for invalid', 'woomp' ),
 							'type'     => 'select',
 							'class'    => 'wc-enhanced-select',
-							'desc'     => __( 'When order status changes to the status, the e-invoice will be invalid automatically.' ),
+							'desc'     => esc_html__( '沒有選擇時不會自動作廢發票。', 'woomp' ),
 							'id'       => 'wc_woomp_ezpay_invoice_invalid_at',
-							'desc_tip' => true,
-							'options'  => [
+							'desc_tip' => __( 'When order status changes to the status, the e-invoice will be invalid automatically.' ),
+							'options'  => self::get_unset_option() + [
 								'wc-refunded' => __( 'Refunded', 'woocommerce' ),
 								'wc-failed'   => __( 'Failed', 'woocommerce' ),
 							],
